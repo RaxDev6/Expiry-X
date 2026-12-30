@@ -11,7 +11,8 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.firebase_auth import verify_firebase_id_token
+from app.core.firebase import verify_firebase_id_token
+from app.core.realtime import enqueue_sync_event
 from app.core.exceptions import (
     AppException,
     ConflictException,
@@ -229,10 +230,17 @@ def _verify_google_id_token(id_token: str) -> dict[str, str | None]:
             return {
                 "firebase_uid": fb_claims["uid"],
                 "sub": fb_claims["uid"],
-                "email": fb_claims["email"],
-                "name": fb_claims["name"],
-                "picture": fb_claims["picture"],
+                "email": (fb_claims.get("email") or "").strip().lower(),
+                "name": (fb_claims.get("name") or "").strip() or None,
+                "picture": (fb_claims.get("picture") or "").strip() or None,
             }
+    except UnauthorizedException:
+        raise
+    except AppException as exc:
+        if exc.code == "FIREBASE_NOT_CONFIGURED":
+            logger.warning("Firebase Admin SDK not configured, attempting Google tokeninfo fallback")
+        else:
+            raise
     except ValueError as exc:
         raise UnauthorizedException("Invalid or expired Firebase ID token", code="INVALID_FIREBASE_TOKEN") from exc
     except Exception as exc:
@@ -455,8 +463,12 @@ def select_role(db: Session, user: User, payload: SelectRoleRequest) -> AuthToke
 def authenticate_with_firebase(db: Session, payload: FirebaseAuthRequest) -> AuthTokenResponse:
     """Verify a Firebase ID token and create or retrieve the single ExpiryX account.
 
-    Roles are never accepted from clients; new accounts default to CONSUMER.
+    Roles and Firebase UIDs are never accepted from clients.
+    New accounts start with role_selected=False so clients show Consumer/Seller onboarding.
     """
+    from app.services import profile_service
+    from app.schemas.profiles import UserProfileResponse
+
     decoded = verify_firebase_id_token(payload.id_token)
     firebase_uid: str = decoded["uid"]
     raw_email = decoded.get("email")
@@ -465,7 +477,7 @@ def authenticate_with_firebase(db: Session, payload: FirebaseAuthRequest) -> Aut
     email = str(raw_email).strip().lower()
     email_verified = bool(decoded.get("email_verified", False))
     display_name = (decoded.get("name") or email.split("@")[0]).strip()[:120]
-    picture = decoded.get("picture")
+    picture = (str(decoded["picture"]).strip()[:512]) if decoded.get("picture") else None
     sign_in_provider = (decoded.get("firebase") or {}).get("sign_in_provider") or "google"
 
     user = db.scalar(select(User).where(User.firebase_uid == firebase_uid))
@@ -487,8 +499,12 @@ def authenticate_with_firebase(db: Session, payload: FirebaseAuthRequest) -> Aut
             user.email_verified = True
             if user.auth_provider == "password":
                 user.auth_provider = sign_in_provider
+            if not user.display_name and display_name:
+                user.display_name = display_name
+            if not user.avatar_url and picture:
+                user.avatar_url = picture
             if user.consumer_profile and not user.consumer_profile.avatar_url and picture:
-                user.consumer_profile.avatar_url = str(picture)[:512]
+                user.consumer_profile.avatar_url = picture
         else:
             user = User(
                 firebase_uid=firebase_uid,
@@ -496,6 +512,9 @@ def authenticate_with_firebase(db: Session, payload: FirebaseAuthRequest) -> Aut
                 email=email,
                 password_hash=hash_password(secrets.token_urlsafe(32)),
                 role=UserRole.CONSUMER,
+                role_selected=False,
+                display_name=display_name or None,
+                avatar_url=picture,
                 status=AccountStatus.ACTIVE,
                 email_verified=email_verified,
                 timezone=(payload.timezone or "UTC").strip()[:64],
@@ -504,14 +523,6 @@ def authenticate_with_firebase(db: Session, payload: FirebaseAuthRequest) -> Aut
             db.add(user)
             db.flush()
             db.add(
-                ConsumerProfile(
-                    user_id=user.id,
-                    full_name=display_name or "ExpiryX User",
-                    avatar_url=str(picture)[:512] if picture else None,
-                    default_currency=settings.default_currency,
-                )
-            )
-            db.add(
                 ActivityLog(
                     actor_user_id=user.id,
                     action="user_registered_firebase",
@@ -519,6 +530,12 @@ def authenticate_with_firebase(db: Session, payload: FirebaseAuthRequest) -> Aut
                     entity_id=user.id,
                 )
             )
+    else:
+        # Keep display metadata synced with verified Firebase identity
+        if not user.display_name and display_name:
+            user.display_name = display_name
+        if picture and user.avatar_url != picture:
+            user.avatar_url = picture
 
     if user.status == AccountStatus.SUSPENDED:
         raise ForbiddenException("Your account has been suspended", code="ACCOUNT_SUSPENDED")
@@ -539,13 +556,18 @@ def authenticate_with_firebase(db: Session, payload: FirebaseAuthRequest) -> Aut
     db.commit()
     db.refresh(user)
 
+    profiles = profile_service.ensure_legacy_profile_synced(db, user)
+    auth_state, active_profile_id = profile_service.compute_auth_state(user, profiles)
     user_response = UserResponse.model_validate(user)
     return AuthTokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=settings.access_token_expire_minutes * 60,
         user=user_response,
-        needs_role_selection=not user_response.is_setup_complete,
+        needs_role_selection=auth_state in ("role_not_selected", "registration_incomplete"),
+        active_profile_id=active_profile_id,
+        auth_state=auth_state,
+        profiles=[UserProfileResponse.model_validate(p).model_dump() for p in profiles],
     )
 
 

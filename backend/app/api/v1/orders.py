@@ -35,6 +35,15 @@ def seller_orders(
     return deal_service.list_seller_orders(db, user)
 
 
+@router.get("/{order_id}", response_model=OrderResponse)
+def get_order_detail(
+    order_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderResponse:
+    return deal_service.get_order_detail(db, user, order_id)
+
+
 @router.put("/{order_id}/status", response_model=OrderResponse)
 def update_order_status(
     order_id: str,

@@ -17,18 +17,29 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "users",
-        sa.Column("auth_provider", sa.String(length=32), nullable=False, server_default="email"),
-    )
-    op.add_column("users", sa.Column("google_sub", sa.String(length=255), nullable=True))
-    op.add_column("users", sa.Column("display_name", sa.String(length=120), nullable=True))
-    op.add_column("users", sa.Column("avatar_url", sa.String(length=512), nullable=True))
-    op.add_column(
-        "users",
-        sa.Column("role_selected", sa.Boolean(), nullable=False, server_default=sa.true()),
-    )
-    op.create_index("ix_users_google_sub", "users", ["google_sub"], unique=True)
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    user_cols = {c["name"] for c in inspector.get_columns("users")}
+    user_indexes = {i["name"] for i in inspector.get_indexes("users")}
+
+    if "auth_provider" not in user_cols:
+        op.add_column(
+            "users",
+            sa.Column("auth_provider", sa.String(length=32), nullable=False, server_default="email"),
+        )
+    if "google_sub" not in user_cols:
+        op.add_column("users", sa.Column("google_sub", sa.String(length=255), nullable=True))
+    if "display_name" not in user_cols:
+        op.add_column("users", sa.Column("display_name", sa.String(length=120), nullable=True))
+    if "avatar_url" not in user_cols:
+        op.add_column("users", sa.Column("avatar_url", sa.String(length=512), nullable=True))
+    if "role_selected" not in user_cols:
+        op.add_column(
+            "users",
+            sa.Column("role_selected", sa.Boolean(), nullable=False, server_default=sa.true()),
+        )
+    if "ix_users_google_sub" not in user_indexes:
+        op.create_index("ix_users_google_sub", "users", ["google_sub"], unique=True)
 
 
 def downgrade() -> None:

@@ -134,3 +134,47 @@ class Favorite(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("consumer_user_id", "deal_id", name="uq_favorites_consumer_deal"),
     )
+
+
+class SavedProduct(TimestampMixin, Base):
+    """Products bookmarked/saved by a user for tracking or price/expiry alerts."""
+
+    __tablename__ = "saved_products"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    product_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    deal_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("deals.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    product = relationship("Product", lazy="joined")
+    deal = relationship("Deal", lazy="joined")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "product_id", name="uq_saved_products_user_product"),
+    )
+
+
+class UserPreference(TimestampMixin, Base):
+    """General application-wide preferences for any ExpiryX user (consumer, seller, admin)."""
+
+    __tablename__ = "user_preferences"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False, index=True
+    )
+    theme: Mapped[str] = mapped_column(String(16), default="system", nullable=False)
+    language: Mapped[str] = mapped_column(String(16), default="en", nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="USD", nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
+    email_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    push_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    marketing_emails_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    default_dashboard_view: Mapped[str | None] = mapped_column(String(32), nullable=True)

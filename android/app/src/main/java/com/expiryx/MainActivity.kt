@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.expiryx.core.FirebaseAuthManager
 import com.expiryx.core.SessionManager
 import com.expiryx.ui.navigation.ExpiryXAppRoot
 import com.expiryx.ui.theme.ExpiryXTheme
@@ -20,6 +21,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var sessionManager: SessionManager
 
+    @Inject
+    lateinit var firebaseAuthManager: FirebaseAuthManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -27,7 +31,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by sessionManager.themeModeFlow.collectAsState(initial = ThemeMode.SYSTEM)
             ExpiryXTheme(themeMode = themeMode) {
-                ExpiryXAppRoot(sessionManager = sessionManager)
+                ExpiryXAppRoot(
+                    sessionManager = sessionManager,
+                    firebaseAuthManager = firebaseAuthManager
+                )
             }
         }
     }

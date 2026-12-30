@@ -1,14 +1,17 @@
 package com.expiryx
 
+import com.expiryx.core.FirebaseAuthManager
 import com.expiryx.core.NetworkResult
 import com.expiryx.data.remote.dto.ConsumerProfileDto
 import com.expiryx.data.remote.dto.UserDto
 import com.expiryx.data.repository.AuthRepository
 import com.expiryx.ui.auth.AuthViewModel
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -25,13 +28,17 @@ class AuthViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
     private lateinit var authRepo: AuthRepository
+    private lateinit var firebaseAuthManager: FirebaseAuthManager
     private lateinit var viewModel: AuthViewModel
 
     @Before
     fun setup() {
         Dispatchers.setMain(dispatcher)
         authRepo = mockk()
-        viewModel = AuthViewModel(authRepo)
+        firebaseAuthManager = mockk(relaxed = true) {
+            every { currentUser } returns MutableStateFlow(null)
+        }
+        viewModel = AuthViewModel(authRepo, firebaseAuthManager)
     }
 
     @After

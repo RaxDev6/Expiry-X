@@ -251,6 +251,41 @@ class SellerSummaryResponse(BaseModel):
     distance_km: float | None = None
 
 
+class SellerProfileSelfResponse(BaseModel):
+    """Authenticated seller profile. Verification status is read-only."""
+
+    user_id: str
+    email: str
+    business_name: str
+    owner_name: str
+    business_category: str
+    business_address: str
+    description: str | None = None
+    phone: str | None = None
+    logo_url: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    verification_status: VerificationStatus
+    default_currency: str = "USD"
+    timezone: str = "UTC"
+
+
+class SellerProfileSelfUpdateRequest(BaseModel):
+    """Self-service seller profile update. Never accepts seller_user_id or verification_status."""
+
+    business_name: str | None = Field(default=None, min_length=2, max_length=150)
+    owner_name: str | None = Field(default=None, min_length=2, max_length=120)
+    business_category: str | None = Field(default=None, min_length=2, max_length=80)
+    business_address: str | None = Field(default=None, min_length=5, max_length=500)
+    description: str | None = Field(default=None, max_length=1000)
+    phone: str | None = Field(default=None, max_length=32)
+    logo_url: str | None = Field(default=None, max_length=512)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    default_currency: str | None = Field(default=None, min_length=3, max_length=8)
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class DealResponse(ORMModel):
     id: str
     seller_user_id: str

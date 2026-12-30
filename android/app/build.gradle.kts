@@ -29,6 +29,8 @@ val devBaseUrl = (project.findProperty("EXPIRYX_DEV_BASE_URL") as String?)
 val prodBaseUrl = (project.findProperty("EXPIRYX_PROD_BASE_URL") as String?)
     ?: "https://api.expiryx.app/api/v1/"
 val googleWebClientId = (project.findProperty("EXPIRYX_GOOGLE_WEB_CLIENT_ID") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: (project.findProperty("FIREBASE_WEB_CLIENT_ID") as String?)
     ?: ""
 
 android {
@@ -69,7 +71,6 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
             isDebuggable = true
             buildConfigField("String", "API_BASE_URL", "\"$devBaseUrl\"")
         }
@@ -159,12 +160,6 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.coroutines.play.services)
-
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.auth)
-    implementation(libs.androidx.credentials)
-    implementation(libs.androidx.credentials.play.services)
-    implementation(libs.googleid)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockk)

@@ -12,15 +12,16 @@ class Base(DeclarativeBase):
 
 
 def _build_engine() -> Engine:
-    is_sqlite = settings.database_url.startswith("sqlite")
+    db_url = settings.normalized_database_url
+    is_sqlite = db_url.startswith("sqlite")
     connect_args = {"check_same_thread": False} if is_sqlite else {}
     engine_kwargs = {
         "pool_pre_ping": True,
         "connect_args": connect_args,
     }
     if not is_sqlite:
-        engine_kwargs.update({"pool_size": 10, "max_overflow": 20})
-    return create_engine(settings.database_url, **engine_kwargs)
+        engine_kwargs.update({"pool_size": 5, "max_overflow": 10, "pool_recycle": 300})
+    return create_engine(db_url, **engine_kwargs)
 
 
 engine = _build_engine()
@@ -28,7 +29,7 @@ engine = _build_engine()
 
 @event.listens_for(Engine, "connect")
 def _configure_sqlite(dbapi_connection, _connection_record) -> None:
-    if settings.database_url.startswith("sqlite"):
+    if settings.normalized_database_url.startswith("sqlite"):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA journal_mode=WAL")

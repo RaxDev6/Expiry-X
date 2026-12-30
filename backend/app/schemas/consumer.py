@@ -98,6 +98,36 @@ class CategoryCountPoint(BaseModel):
     estimated_value: Decimal = Decimal("0")
 
 
+class ConsumerProfileSelfResponse(BaseModel):
+    """Authenticated consumer profile with non-sensitive preferences."""
+
+    user_id: str
+    email: str
+    full_name: str
+    phone: str | None = None
+    avatar_url: str | None = None
+    default_currency: str = "USD"
+    timezone: str = "UTC"
+    preferred_category_ids: list[str] = Field(default_factory=list)
+    search_radius_km: float = 10.0
+    max_budget: Decimal | None = None
+    manual_location_name: str | None = None
+
+
+class ConsumerProfileSelfUpdateRequest(BaseModel):
+    """Self-service consumer profile update. User ID and role are never accepted."""
+
+    full_name: str | None = Field(default=None, min_length=1, max_length=120)
+    phone: str | None = Field(default=None, max_length=32)
+    avatar_url: str | None = Field(default=None, max_length=512)
+    default_currency: str | None = Field(default=None, min_length=3, max_length=8)
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    preferred_category_ids: list[str] | None = None
+    search_radius_km: float | None = Field(default=None, gt=0, le=200)
+    max_budget: Decimal | None = Field(default=None, ge=0)
+    manual_location_name: str | None = Field(default=None, max_length=120)
+
+
 class ConsumerAnalyticsResponse(BaseModel):
     total_tracked: int
     consumed_before_expiry: int

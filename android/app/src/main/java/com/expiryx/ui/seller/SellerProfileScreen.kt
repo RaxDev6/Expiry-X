@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.expiryx.core.Constants
+import com.expiryx.core.FirebaseAuthManager
 import com.expiryx.core.NetworkResult
 import com.expiryx.core.SessionManager
 import com.expiryx.data.remote.dto.NotificationPreferenceDto
@@ -66,7 +67,8 @@ class SellerProfileViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val sellerRepository: SellerRepository,
     private val notificationRepository: NotificationRepository,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val firebaseAuthManager: FirebaseAuthManager
 ) : ViewModel() {
 
     val themeModeFlow = sessionManager.themeModeFlow
@@ -156,6 +158,7 @@ class SellerProfileViewModel @Inject constructor(
 
     fun logout(onDone: () -> Unit) {
         viewModelScope.launch {
+            firebaseAuthManager.signOut()
             authRepository.logout()
             onDone()
         }

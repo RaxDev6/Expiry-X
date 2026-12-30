@@ -7,6 +7,7 @@ Create Date: 2026-12-31 00:15:00.000000
 from typing import Sequence, Union
 
 from alembic import op
+import sqlalchemy as sa
 
 
 revision: str = "0004_phase7_performance_indexes"
@@ -16,36 +17,31 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_index(
-        "ix_orders_consumer_created",
-        "orders",
-        ["consumer_user_id", "created_at"],
-    )
-    op.create_index(
-        "ix_orders_seller_created",
-        "orders",
-        ["seller_user_id", "created_at"],
-    )
-    op.create_index(
-        "ix_inv_activity_seller_event_created",
-        "inventory_activity_logs",
-        ["seller_user_id", "event_type", "created_at"],
-    )
-    op.create_index(
-        "ix_consumer_products_owner_outcome_expiry",
-        "consumer_products",
-        ["consumer_user_id", "outcome", "expiry_date"],
-    )
-    op.create_index(
-        "ix_deals_seller_status_created",
-        "deals",
-        ["seller_user_id", "status", "created_at"],
-    )
-    op.create_index(
-        "ix_refresh_tokens_expires_at",
-        "refresh_tokens",
-        ["expires_at"],
-    )
+    inspector = sa.inspect(op.get_bind())
+    specs = [
+        ("ix_orders_consumer_created", "orders", ["consumer_user_id", "created_at"]),
+        ("ix_orders_seller_created", "orders", ["seller_user_id", "created_at"]),
+        (
+            "ix_inv_activity_seller_event_created",
+            "inventory_activity_logs",
+            ["seller_user_id", "event_type", "created_at"],
+        ),
+        (
+            "ix_consumer_products_owner_outcome_expiry",
+            "consumer_products",
+            ["consumer_user_id", "outcome", "expiry_date"],
+        ),
+        (
+            "ix_deals_seller_status_created",
+            "deals",
+            ["seller_user_id", "status", "created_at"],
+        ),
+        ("ix_refresh_tokens_expires_at", "refresh_tokens", ["expires_at"]),
+    ]
+    for index_name, table_name, columns in specs:
+        existing = {i["name"] for i in inspector.get_indexes(table_name)}
+        if index_name not in existing:
+            op.create_index(index_name, table_name, columns)
 
 
 def downgrade() -> None:

@@ -5,6 +5,7 @@ import time
 import uuid
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -17,6 +18,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.exceptions import AppException
 from app.core.logging import configure_logging
 from app.core.monitoring import metrics
+from app.core.realtime import start_outbox_dispatcher, stop_outbox_dispatcher
 from app.core.websocket import realtime_hub
 from app.db.seed import seed_defaults
 import app.models  # noqa: F401
@@ -30,12 +32,14 @@ async def lifespan(_app: FastAPI):
     configure_logging(debug=settings.debug)
     realtime_hub.bind_loop(asyncio.get_running_loop())
     logger.info("Starting %s (%s)", settings.app_name, settings.app_env)
-    # Create tables automatically in development; production uses Alembic migrations
-    if not settings.is_production:
+    # Create tables automatically only for local SQLite dev; PostgreSQL uses Alembic migrations
+    if not settings.is_production and not settings.is_postgres:
         Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         seed_defaults(db)
+    except Exception as exc:
+        logger.warning("Seed skipped or failed during startup: %s", exc)
     finally:
         db.close()
 
@@ -124,7 +128,7 @@ def create_app() -> FastAPI:
                 "error": {
                     "code": "VALIDATION_ERROR",
                     "message": "Invalid request payload",
-                    "details": exc.errors(),
+                    "details": jsonable_encoder(exc.errors()),
                 }
             },
         )
@@ -160,6 +164,46 @@ def create_app() -> FastAPI:
             "service": settings.app_name,
             "environment": settings.app_env,
         }
+
+    @app.get("/health/db", tags=["System"])
+    def database_health_check() -> JSONResponse:
+        start = time.perf_counter()
+        try:
+            with engine.connect() as conn:
+                dialect = conn.dialect.name
+                conn.execute(text("SELECT 1"))
+                if dialect == "postgresql":
+                    table_count = conn.execute(
+                        text(
+                            "SELECT COUNT(*) FROM information_schema.tables "
+                            "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+                        )
+                    ).scalar_one()
+                    pg_version = conn.execute(text("SHOW server_version")).scalar_one()
+                else:
+                    table_count = conn.execute(
+                        text("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'")
+                    ).scalar_one()
+                    pg_version = None
+            latency_ms = round((time.perf_counter() - start) * 1000, 2)
+            payload = {
+                "status": "connected",
+                "dialect": dialect,
+                "latency_ms": latency_ms,
+                "table_count": int(table_count),
+            }
+            if pg_version:
+                payload["server_version"] = str(pg_version)
+            return JSONResponse(status_code=200, content=payload)
+        except Exception as exc:
+            logger.error("Database connectivity check failed: %s", exc)
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "unreachable",
+                    "error": "Database connectivity check failed",
+                },
+            )
 
     return app
 

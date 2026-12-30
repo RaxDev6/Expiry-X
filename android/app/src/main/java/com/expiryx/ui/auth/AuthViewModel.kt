@@ -81,8 +81,8 @@ class AuthViewModel @Inject constructor(
                 is FirebaseSignInOutcome.Cancelled -> _uiState.value = AuthUiState()
                 is FirebaseSignInOutcome.Error -> _uiState.value = AuthUiState(error = outcome.message)
                 is FirebaseSignInOutcome.Success -> {
-                    // Firebase session is now persisted locally and accessible app-wide.
-                    // Forward the Firebase ID token to FastAPI backend when available.
+                    // Forward the Firebase ID token to FastAPI backend so role/profile state
+                    // is loaded authoritatively from PostgreSQL against the Firebase UID.
                     when (val res = authRepository.googleSignIn(outcome.firebaseIdToken)) {
                         is NetworkResult.Success -> _uiState.value = AuthUiState(
                             authenticatedRole = res.data.user.role,
@@ -92,9 +92,9 @@ class AuthViewModel @Inject constructor(
                             profiles = res.data.profiles
                         )
                         is NetworkResult.Error -> _uiState.value = AuthUiState(
-                            authenticatedRole = "consumer",
-                            authState = "ready",
-                            infoMessage = "Signed in with Firebase (${outcome.user.email}). Backend sync pending."
+                            error = res.message.ifBlank {
+                                "Signed in with Google, but couldn't sync your account with the server. Please try again."
+                            }
                         )
                     }
                 }
@@ -204,7 +204,124 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    fun completeOnboarding(
+        role: String,
+        profileName: String,
+        phone: String? = null,
+        businessName: String? = null,
+        ownerName: String? = null,
+        businessCategory: String? = null,
+        businessAddress: String? = null
+    ) {
+        if (role != "consumer" && role != "seller") {
+            _uiState.value = _uiState.value.copy(error = "Invalid account type selected.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, profileSaved = false)
+
+            // Ensure we have a backend session linked to the authenticated Firebase UID
+            val authStateRes = authRepository.getAuthState()
+            val refreshedState = if (authStateRes is NetworkResult.Success) {
+                authStateRes.data
+            } else {
+                val freshToken = firebaseAuthManager.getIdToken(forceRefresh = false)
+                if (freshToken.isNullOrBlank()) {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = "Session expired. Please sign in with Google again."
+                    )
+                    return@launch
+                }
+                when (val gRes = authRepository.googleSignIn(freshToken)) {
+                    is NetworkResult.Error -> {
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            error = gRes.message.ifBlank {
+                                "Unable to connect to the server to save your account type."
+                            }
+                        )
+                        return@launch
+                    }
+                    is NetworkResult.Success ->
+                        (authRepository.getAuthState() as? NetworkResult.Success)?.data
+                }
+            }
+
+            // If user already has an incomplete profile matching this role, complete it in place
+            val incompleteExisting = refreshedState?.profiles?.firstOrNull {
+                !it.registrationComplete && it.role == role
+            }
+
+            if (incompleteExisting != null) {
+                val updateReq = ProfileUpdateMultiRequest(
+                    profileName = profileName.trim(),
+                    phone = phone?.trim()?.ifBlank { null },
+                    registrationComplete = true,
+                    businessName = if (role == "seller") businessName?.trim() else null,
+                    ownerName = if (role == "seller") ownerName?.trim() else null,
+                    businessCategory = if (role == "seller") businessCategory?.trim() else null,
+                    businessAddress = if (role == "seller") businessAddress?.trim() else null
+                )
+                when (val updateRes = authRepository.updateMultiProfile(incompleteExisting.id, updateReq)) {
+                    is NetworkResult.Success -> {
+                        when (val switchRes = authRepository.switchProfile(incompleteExisting.id)) {
+                            is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                                isLoading = false,
+                                authenticatedRole = switchRes.data.user.role,
+                                activeProfileId = switchRes.data.activeProfileId,
+                                authState = switchRes.data.authState,
+                                profiles = switchRes.data.profiles,
+                                needsRoleSelection = false,
+                                profileSaved = true
+                            )
+                            is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                                isLoading = false,
+                                error = switchRes.message
+                            )
+                        }
+                    }
+                    is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = updateRes.message
+                    )
+                }
+                return@launch
+            }
+
+            val req = ProfileCreateRequest(
+                role = role,
+                profileName = profileName.trim(),
+                phone = phone?.trim()?.ifBlank { null },
+                registrationComplete = true,
+                businessName = if (role == "seller") businessName?.trim() else null,
+                ownerName = if (role == "seller") ownerName?.trim() else null,
+                businessCategory = if (role == "seller") businessCategory?.trim() else null,
+                businessAddress = if (role == "seller") businessAddress?.trim() else null
+            )
+            when (val res = authRepository.createProfile(req)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    authenticatedRole = res.data.user.role,
+                    activeProfileId = res.data.activeProfileId,
+                    authState = res.data.authState,
+                    profiles = res.data.profiles,
+                    needsRoleSelection = false,
+                    profileSaved = true
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
+            }
+        }
+    }
+
     fun selectRole(role: String) {
+        if (role != "consumer" && role != "seller") {
+            _uiState.value = _uiState.value.copy(error = "Invalid account type selected.")
+            return
+        }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             when (val res = authRepository.selectRole(role)) {

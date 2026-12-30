@@ -1,15 +1,50 @@
+from typing import Any
+
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenException, UnauthorizedException
+from app.core.firebase import verify_firebase_id_token
 from app.core.security import decode_token
 from app.models.enums import AccountStatus, UserRole
 from app.models.user import User
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def verify_firebase_token(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> dict[str, Any]:
+    """Verify a Bearer Firebase ID token and return its decoded claims."""
+    if credentials is None or not credentials.credentials:
+        raise UnauthorizedException("Missing Firebase bearer token", code="MISSING_FIREBASE_TOKEN")
+    return verify_firebase_id_token(credentials.credentials)
+
+
+def get_firebase_user(
+    claims: dict[str, Any] = Depends(verify_firebase_token),
+    db: Session = Depends(get_db),
+) -> User:
+    """Resolve an active ExpiryX User from a verified Firebase ID token."""
+    firebase_uid = claims.get("uid")
+    if not firebase_uid:
+        raise UnauthorizedException("Firebase token missing UID", code="INVALID_FIREBASE_TOKEN")
+
+    user = db.scalar(select(User).where(User.firebase_uid == firebase_uid))
+    if user is None:
+        raise UnauthorizedException(
+            "User account not linked yet. Authenticate via POST /api/v1/auth/firebase first.",
+            code="USER_NOT_SYNCED",
+        )
+    if user.status == AccountStatus.SUSPENDED:
+        raise ForbiddenException("Account has been suspended", code="ACCOUNT_SUSPENDED")
+    if user.status == AccountStatus.DEACTIVATED:
+        raise ForbiddenException("Account has been deactivated", code="ACCOUNT_DEACTIVATED")
+    return user
 
 
 def get_current_user(

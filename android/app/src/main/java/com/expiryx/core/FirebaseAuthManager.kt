@@ -4,6 +4,8 @@ import android.content.Context
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -79,6 +81,10 @@ class FirebaseAuthManager @Inject constructor(
                     FirebaseSignInOutcome.Success(userInfo, idToken)
                 } catch (_: FirebaseNetworkException) {
                     FirebaseSignInOutcome.Error("Network unavailable. Check your internet connection and try again.")
+                } catch (_: FirebaseAuthInvalidCredentialsException) {
+                    FirebaseSignInOutcome.Error("Google credentials could not be verified. Please try signing in again.")
+                } catch (e: FirebaseAuthUserCollisionException) {
+                    FirebaseSignInOutcome.Error(e.message ?: "An account already exists with this email using another sign-in method.")
                 } catch (e: FirebaseAuthException) {
                     FirebaseSignInOutcome.Error(e.message ?: "Firebase authentication failed.")
                 } catch (e: Exception) {
@@ -95,6 +101,12 @@ class FirebaseAuthManager @Inject constructor(
         val user = auth?.currentUser ?: return null
         return runCatching { user.getIdToken(forceRefresh).await().token }.getOrNull()
     }
+
+    /**
+     * Returns a ready-to-send Bearer Authorization header value for future FastAPI requests.
+     */
+    suspend fun getAuthorizationHeader(forceRefresh: Boolean = false): String? =
+        getIdToken(forceRefresh)?.let { "Bearer $it" }
 
     suspend fun signOut() {
         runCatching { auth?.signOut() }

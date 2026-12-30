@@ -17,11 +17,17 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "consumer_products",
-        sa.Column("profile_id", sa.String(length=36), nullable=True),
-    )
-    op.create_index("ix_consumer_products_profile_id", "consumer_products", ["profile_id"])
+    inspector = sa.inspect(op.get_bind())
+    cols = {c["name"] for c in inspector.get_columns("consumer_products")}
+    indexes = {i["name"] for i in inspector.get_indexes("consumer_products")}
+
+    if "profile_id" not in cols:
+        op.add_column(
+            "consumer_products",
+            sa.Column("profile_id", sa.String(length=36), nullable=True),
+        )
+    if "ix_consumer_products_profile_id" not in indexes:
+        op.create_index("ix_consumer_products_profile_id", "consumer_products", ["profile_id"])
 
 
 def downgrade() -> None:

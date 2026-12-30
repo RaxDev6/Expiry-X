@@ -18,11 +18,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.hilt.navigation.compose.hiltViewModel
+import com.expiryx.core.FirebaseAuthManager
 import com.expiryx.core.SessionManager
 import com.expiryx.core.SessionState
 import com.expiryx.scanner.ScanTargetMode
 import com.expiryx.ui.admin.AdminDashboardScreen
+import com.expiryx.ui.auth.AccountOnboardingScreen
 import com.expiryx.ui.auth.AuthViewModel
 import com.expiryx.ui.auth.ForgotPasswordScreen
 import com.expiryx.ui.auth.LoginScreen
@@ -43,6 +44,7 @@ object Routes {
     const val ONBOARDING = "onboarding"
     const val ROLE_SELECT = "role_select"
     const val COMPLETE_ROLE_SELECT = "complete_role_select"
+    const val COMPLETE_ONBOARDING = "complete_onboarding/{role}"
     const val LOGIN = "login"
     const val PROFILE_SELECT = "profile_select"
     const val ADD_PROFILE = "add_profile"
@@ -113,9 +115,13 @@ private val sellerTabs = listOf(
 )
 
 @Composable
-fun ExpiryXAppRoot(sessionManager: SessionManager) {
+fun ExpiryXAppRoot(
+    sessionManager: SessionManager,
+    firebaseAuthManager: FirebaseAuthManager
+) {
     val navController = rememberNavController()
     val session by sessionManager.sessionFlow.collectAsState(initial = null)
+    val firebaseUser by firebaseAuthManager.currentUser.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     val currentSession = session ?: return
@@ -124,13 +130,20 @@ fun ExpiryXAppRoot(sessionManager: SessionManager) {
         currentSession.isAuthenticated,
         currentSession.needsRoleSelection,
         currentSession.role,
-        currentSession.onboardingSeen
+        currentSession.onboardingSeen,
+        firebaseUser != null
     ) {
         when {
-            currentSession.needsRoleSelection -> Routes.COMPLETE_ROLE_SELECT
+            currentSession.needsRoleSelection && !currentSession.roleSelected ->
+                Routes.COMPLETE_ROLE_SELECT
+            currentSession.needsRoleSelection && currentSession.roleSelected && !currentSession.setupComplete -> {
+                val pendingRole = currentSession.role?.takeIf { it == "consumer" || it == "seller" }
+                if (pendingRole != null) "complete_onboarding/$pendingRole" else Routes.COMPLETE_ROLE_SELECT
+            }
             currentSession.isAuthenticated && currentSession.role == "consumer" -> Routes.CONSUMER_HOME
             currentSession.isAuthenticated && currentSession.role == "seller" -> Routes.SELLER_DASHBOARD
             currentSession.isAuthenticated && currentSession.role == "admin" -> Routes.ADMIN_DASHBOARD
+            firebaseUser != null -> Routes.COMPLETE_ROLE_SELECT
             else -> Routes.LOGIN
         }
     }
@@ -197,7 +210,10 @@ fun ExpiryXAppRoot(sessionManager: SessionManager) {
                 onOnboardingDone = { scope.launch { sessionManager.setOnboardingSeen() } },
                 onNavigateToRoleHome = ::navigateToRoleHome,
                 onLogout = {
-                    scope.launch { sessionManager.clearSession() }
+                    scope.launch {
+                        firebaseAuthManager.signOut()
+                        sessionManager.clearSession()
+                    }
                     navigateToLogin()
                 }
             )
@@ -233,8 +249,23 @@ private fun ExpiryXNavGraph(
             )
         }
         composable(Routes.COMPLETE_ROLE_SELECT) {
-            CompleteRoleSelectionRoute(
-                onRoleSaved = onNavigateToRoleHome
+            RoleSelectionScreen(
+                showGoogleAuthSuccess = true,
+                onContinue = { selectedRole ->
+                    navController.navigate("complete_onboarding/$selectedRole")
+                },
+                onSignOut = onLogout
+            )
+        }
+        composable(
+            route = Routes.COMPLETE_ONBOARDING,
+            arguments = listOf(navArgument("role") { type = NavType.StringType })
+        ) { backStack ->
+            val role = backStack.arguments?.getString("role") ?: "consumer"
+            AccountOnboardingScreen(
+                role = role,
+                onBack = { navController.popBackStack() },
+                onCompleted = onNavigateToRoleHome
             )
         }
         composable(Routes.LOGIN) {
@@ -246,10 +277,20 @@ private fun ExpiryXNavGraph(
                         "multiple_profiles" -> navController.navigate(Routes.PROFILE_SELECT) {
                             popUpTo(0) { inclusive = true }
                         }
-                        "role_not_selected", "registration_incomplete", "profile_incomplete" ->
+                        "role_not_selected", "profile_incomplete" ->
                             navController.navigate(Routes.COMPLETE_ROLE_SELECT) {
                                 popUpTo(0) { inclusive = true }
                             }
+                        "registration_incomplete" -> {
+                            val target = if (role == "consumer" || role == "seller") {
+                                "complete_onboarding/$role"
+                            } else {
+                                Routes.COMPLETE_ROLE_SELECT
+                            }
+                            navController.navigate(target) {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        }
                         else -> onNavigateToRoleHome(role)
                     }
                 }
@@ -606,25 +647,4 @@ private fun ExpiryXNavGraph(
             AdminDashboardScreen(onLogout = onLogout)
         }
     }
-}
-
-@Composable
-private fun CompleteRoleSelectionRoute(
-    onRoleSaved: (String) -> Unit,
-    viewModel: AuthViewModel = hiltViewModel()
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-
-    LaunchedEffect(state.roleSaved, state.authenticatedRole) {
-        if (state.roleSaved && state.authenticatedRole != null) {
-            onRoleSaved(state.authenticatedRole!!)
-        }
-    }
-
-    RoleSelectionScreen(
-        onContinue = { role -> viewModel.selectRole(role) },
-        isLoading = state.isLoading,
-        errorMessage = state.error,
-        onClearError = viewModel::clearMessages
-    )
 }

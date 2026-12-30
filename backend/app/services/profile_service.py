@@ -159,6 +159,8 @@ def get_owned_profile(db: Session, user: User, profile_id: str) -> UserProfile:
 def create_profile(
     db: Session, user: User, payload: ProfileCreateRequest
 ) -> tuple[UserProfileResponse, AuthTokenResponse]:
+    if payload.role == UserRole.ADMIN:
+        raise ForbiddenException("Administrator profiles cannot be self-created")
     if payload.role == UserRole.SELLER:
         if payload.registration_complete:
             missing = [

@@ -654,6 +654,23 @@ def toggle_favorite(db: Session, user: User, deal_id: str) -> bool:
     return True
 
 
+def remove_favorite(db: Session, user: User, deal_id: str) -> bool:
+    """Idempotently remove a deal from the consumer's favorites."""
+    existing = db.scalar(
+        select(Favorite).where(
+            Favorite.consumer_user_id == user.id, Favorite.deal_id == deal_id
+        )
+    )
+    if existing is None:
+        return False
+    db.delete(existing)
+    deal = db.get(Deal, deal_id)
+    if deal is not None:
+        deal.saves_count = max(0, (deal.saves_count or 0) - 1)
+    db.commit()
+    return True
+
+
 def list_favorites(
     db: Session,
     user: User,
@@ -688,7 +705,8 @@ def create_order(db: Session, user: User, payload: OrderCreateRequest) -> OrderR
     today = local_today("UTC")
     now = utc_now()
     policy_map = load_policy_map(db)
-    deal = db.get(Deal, payload.deal_id)
+    # Row-level lock prevents concurrent checkouts from overselling on PostgreSQL
+    deal = db.scalar(select(Deal).where(Deal.id == payload.deal_id).with_for_update())
     if deal is None:
         raise NotFoundException("Deal not found")
     if not _is_deal_live_and_valid(deal, today, now, policy_map):
@@ -697,8 +715,16 @@ def create_order(db: Session, user: User, payload: OrderCreateRequest) -> OrderR
         raise AppException(
             f"Only {deal.available_quantity} units available for this deal", status_code=400
         )
-    if deal.batch and payload.quantity > deal.batch.quantity:
-        raise AppException("Insufficient batch stock to fulfill order", status_code=400)
+
+    batch = None
+    if deal.batch_id:
+        from app.models.seller import InventoryBatch
+
+        batch = db.scalar(
+            select(InventoryBatch).where(InventoryBatch.id == deal.batch_id).with_for_update()
+        )
+        if batch is not None and payload.quantity > batch.quantity:
+            raise AppException("Insufficient batch stock to fulfill order", status_code=400)
 
     # Calculate total server-side (never trust client-supplied price)
     unit_price = deal.discounted_price
@@ -709,11 +735,25 @@ def create_order(db: Session, user: User, payload: OrderCreateRequest) -> OrderR
         deal.status = DealStatus.SOLD_OUT
         deal.deactivation_reason = "All units reserved"
 
-    if deal.batch:
-        deal.batch.quantity -= payload.quantity
-        deal.batch.sold_quantity += payload.quantity
-        if deal.batch.quantity <= 0:
-            deal.batch.stock_status = StockStatus.OUT_OF_STOCK
+    if batch is not None:
+        batch.quantity -= payload.quantity
+        batch.sold_quantity += payload.quantity
+        if batch.quantity <= 0:
+            batch.stock_status = StockStatus.OUT_OF_STOCK
+        # Keep any other active deals on the same batch from exceeding remaining stock
+        sibling_deals = db.scalars(
+            select(Deal).where(
+                Deal.batch_id == batch.id,
+                Deal.id != deal.id,
+                Deal.status == DealStatus.ACTIVE,
+            )
+        ).all()
+        for sibling in sibling_deals:
+            if sibling.available_quantity > batch.quantity:
+                sibling.available_quantity = batch.quantity
+            if sibling.available_quantity <= 0:
+                sibling.status = DealStatus.SOLD_OUT
+                sibling.deactivation_reason = "Batch quantity reached zero"
         db.add(
             InventoryActivityLog(
                 seller_user_id=deal.seller_user_id,
@@ -818,6 +858,21 @@ def list_seller_orders(db: Session, user: User) -> list[OrderResponse]:
     return [_order_to_response(db, o) for o in orders]
 
 
+def get_order_detail(db: Session, user: User, order_id: str) -> OrderResponse:
+    from app.models.enums import UserRole
+
+    order = db.get(Order, order_id)
+    if order is None:
+        raise NotFoundException("Order not found")
+    if (
+        user.role != UserRole.ADMIN
+        and order.seller_user_id != user.id
+        and order.consumer_user_id != user.id
+    ):
+        raise ForbiddenException("Not authorized to view this order")
+    return _order_to_response(db, order)
+
+
 def update_order_status(
     db: Session, user: User, order_id: str, new_status: OrderStatus
 ) -> OrderResponse:
@@ -837,19 +892,25 @@ def update_order_status(
     order.status = new_status
     restored_deal: Deal | None = None
 
-    # Restore stock on cancellation
+    # Restore stock on cancellation (with row-level locks on PostgreSQL)
     if new_status == OrderStatus.CANCELLED and order.deal_id:
-        deal = db.get(Deal, order.deal_id)
-        if deal and deal.batch:
-            deal.batch.quantity += order.quantity
-            deal.batch.sold_quantity = max(Decimal("0"), deal.batch.sold_quantity - order.quantity)
-            deal.available_quantity += order.quantity
-            if deal.batch.stock_status == StockStatus.OUT_OF_STOCK:
-                deal.batch.stock_status = StockStatus.IN_STOCK
-            if deal.status == DealStatus.SOLD_OUT and deal.expiry_date >= local_today("UTC"):
-                deal.status = DealStatus.ACTIVE
-                deal.deactivation_reason = None
-            restored_deal = deal
+        deal = db.scalar(select(Deal).where(Deal.id == order.deal_id).with_for_update())
+        if deal and deal.batch_id:
+            from app.models.seller import InventoryBatch
+
+            batch = db.scalar(
+                select(InventoryBatch).where(InventoryBatch.id == deal.batch_id).with_for_update()
+            )
+            if batch is not None:
+                batch.quantity += order.quantity
+                batch.sold_quantity = max(Decimal("0"), batch.sold_quantity - order.quantity)
+                deal.available_quantity += order.quantity
+                if batch.stock_status == StockStatus.OUT_OF_STOCK:
+                    batch.stock_status = StockStatus.IN_STOCK
+                if deal.status == DealStatus.SOLD_OUT and deal.expiry_date >= local_today("UTC"):
+                    deal.status = DealStatus.ACTIVE
+                    deal.deactivation_reason = None
+                restored_deal = deal
 
     create_notification(
         db,

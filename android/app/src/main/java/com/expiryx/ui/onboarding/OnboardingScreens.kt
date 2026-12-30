@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Storefront
@@ -89,18 +90,21 @@ private enum class SelectableRole(
     val apiValue: String,
     val title: String,
     val description: String,
+    val actionLabel: String,
     val icon: ImageVector
 ) {
     CONSUMER(
         apiValue = "consumer",
         title = "Consumer",
-        description = "Track products, manage expiry dates and discover deals.",
+        description = "Discover discounted products, track expiry dates and explore nearby deals.",
+        actionLabel = "Select Consumer",
         icon = Icons.Outlined.ShoppingBag
     ),
     SELLER(
         apiValue = "seller",
         title = "Seller",
-        description = "Manage inventory, monitor expiry dates and list deals.",
+        description = "Manage your store, inventory, expiry dates and discounts.",
+        actionLabel = "Select Seller",
         icon = Icons.Outlined.Storefront
     )
 }
@@ -111,7 +115,9 @@ fun RoleSelectionScreen(
     isLoading: Boolean = false,
     errorMessage: String? = null,
     onClearError: () -> Unit = {},
-    onBackToLogin: (() -> Unit)? = null
+    onBackToLogin: (() -> Unit)? = null,
+    showGoogleAuthSuccess: Boolean = false,
+    onSignOut: (() -> Unit)? = null
 ) {
     var selectedRole by remember { mutableStateOf<SelectableRole?>(null) }
 
@@ -138,9 +144,48 @@ fun RoleSelectionScreen(
                     .then(if (!isWide) Modifier.heightIn(min = viewportHeight - Spacing.xl * 2) else Modifier),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     if (!isWide) {
-                        Spacer(Modifier.height(Spacing.xxl))
+                        Spacer(Modifier.height(Spacing.lg))
+                    }
+
+                    if (showGoogleAuthSuccess) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                            modifier = Modifier
+                                .background(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                    shape = CircleShape
+                                )
+                                .padding(horizontal = Spacing.md, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Google Sign-In successful",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Spacer(Modifier.height(Spacing.xs))
+                        Text(
+                            text = "User authenticated with Firebase",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(Spacing.xl))
+                    } else if (!isWide) {
+                        Spacer(Modifier.height(Spacing.lg))
                     }
 
                     // Minimal header
@@ -148,13 +193,15 @@ fun RoleSelectionScreen(
                         text = "Welcome to ExpiryX",
                         style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(Spacing.sm))
                     Text(
                         text = "How would you like to use ExpiryX?",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
 
                     Spacer(Modifier.height(Spacing.xxl))
@@ -200,7 +247,7 @@ fun RoleSelectionScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 120.dp)
+                                        .heightIn(min = 136.dp)
                                 )
                             }
                         }
@@ -211,7 +258,8 @@ fun RoleSelectionScreen(
                         Text(
                             text = errorMessage,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -220,8 +268,17 @@ fun RoleSelectionScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = Spacing.xxl),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Text(
+                        text = "You can change account type later through account settings, subject to role permissions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = Spacing.sm)
+                    )
+                    Spacer(Modifier.height(Spacing.xs))
                     ExpiryXPrimaryButton(
                         text = "Continue",
                         enabled = selectedRole != null,
@@ -238,6 +295,19 @@ fun RoleSelectionScreen(
                         ) {
                             Text(
                                 text = "Already have an account? Sign in",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else if (onSignOut != null) {
+                        TextButton(
+                            onClick = onSignOut,
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Use a different Google account",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -357,7 +427,7 @@ private fun RoleOptionCard(
                     SelectionIndicator(isSelected = isSelected)
                 }
                 Spacer(Modifier.height(Spacing.xl))
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     Text(
                         text = role.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -369,6 +439,7 @@ private fun RoleOptionCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    RoleActionChip(label = role.actionLabel, isSelected = isSelected)
                 }
             }
         } else {
@@ -407,10 +478,47 @@ private fun RoleOptionCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(2.dp))
+                    RoleActionChip(label = role.actionLabel, isSelected = isSelected)
                 }
                 SelectionIndicator(isSelected = isSelected)
             }
         }
+    }
+}
+
+@Composable
+private fun RoleActionChip(label: String, isSelected: Boolean) {
+    val bgColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "roleChipBg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "roleChipText"
+    )
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(bgColor)
+            .padding(horizontal = Spacing.md, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = textColor
+        )
     }
 }
 

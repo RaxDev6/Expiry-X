@@ -12,8 +12,6 @@ class User(TimestampMixin, Base):
     __tablename__ = "users"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
-    firebase_uid: Mapped[str | None] = mapped_column(String(128), unique=True, index=True, nullable=True)
-    auth_provider: Mapped[str] = mapped_column(String(32), default="password", nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -122,6 +120,52 @@ class SellerProfile(TimestampMixin, Base):
     user: Mapped["User"] = relationship(back_populates="seller_profile")
     verifications: Mapped[list["SellerVerification"]] = relationship(
         back_populates="seller_profile", cascade="all, delete-orphan"
+    )
+    businesses: Mapped[list["SellerBusiness"]] = relationship(
+        back_populates="seller_profile", cascade="all, delete-orphan"
+    )
+
+
+class SellerBusiness(TimestampMixin, Base):
+    """Normalized business/storefront entity owned by a seller profile."""
+
+    __tablename__ = "seller_businesses"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    seller_profile_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("seller_profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    owner_user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    business_name: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
+    legal_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    category: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    registration_number: Mapped[str | None] = mapped_column(String(80), nullable=True, unique=True)
+    contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    address: Mapped[str] = mapped_column(Text, nullable=False)
+    city: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    state: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    postal_code: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    country: Mapped[str] = mapped_column(String(2), default="US", nullable=False)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    logo_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    verification_status: Mapped[VerificationStatus] = mapped_column(
+        Enum(VerificationStatus, native_enum=False),
+        default=VerificationStatus.PENDING,
+        nullable=False,
+        index=True,
+    )
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+
+    seller_profile: Mapped["SellerProfile"] = relationship(back_populates="businesses")
+
+    __table_args__ = (
+        Index("ix_seller_businesses_owner_active", "owner_user_id", "is_active"),
     )
 
 

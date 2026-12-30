@@ -5,9 +5,19 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _normalize_postgres_url(url: str) -> str:
+    """Ensure SQLAlchemy uses the psycopg (v3) driver for PostgreSQL URLs."""
+    cleaned = url.strip()
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+    if cleaned.startswith("postgresql://"):
+        return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+    return cleaned
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=("../.env.local", ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -19,6 +29,7 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     database_url: str = "sqlite:///./expiryx_dev.db"
+    database_url_unpooled: str = ""
 
     jwt_secret_key: str = "dev-only-insecure-secret-change-in-production-expiryx-2026"
     jwt_algorithm: str = "HS256"
@@ -39,8 +50,6 @@ class Settings(BaseSettings):
     firebase_credentials_path: str = ""
     firebase_project_id: str = ""
     fcm_credentials_path: str = ""
-    firebase_credentials_path: str = ""
-    firebase_project_id: str = ""
     google_client_id: str = ""
 
     smtp_host: str = ""
@@ -75,6 +84,21 @@ class Settings(BaseSettings):
     @property
     def max_upload_size_bytes(self) -> int:
         return self.max_upload_size_mb * 1024 * 1024
+
+    @property
+    def normalized_database_url(self) -> str:
+        return _normalize_postgres_url(self.database_url)
+
+    @property
+    def direct_database_url(self) -> str:
+        """Direct (non-pooled) URL for Alembic migrations, falling back to DATABASE_URL."""
+        if self.database_url_unpooled and self.database_url_unpooled.strip():
+            return _normalize_postgres_url(self.database_url_unpooled)
+        return _normalize_postgres_url(self.database_url)
+
+    @property
+    def is_postgres(self) -> bool:
+        return self.normalized_database_url.startswith("postgresql")
 
     @field_validator("database_url")
     @classmethod

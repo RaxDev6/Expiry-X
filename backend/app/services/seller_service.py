@@ -21,7 +21,7 @@ from app.models.enums import (
     VerificationStatus,
 )
 from app.models.seller import Deal, Inventory, InventoryActivityLog, InventoryBatch, Order
-from app.models.system import AppConfig
+from app.models.system import AppConfig, Notification
 from app.models.user import SellerProfile, User
 from app.schemas.common import CategoryResponse, PaginatedResponse
 from app.schemas.seller import (
@@ -875,11 +875,28 @@ def _deal_to_response(deal: Deal, user: User, policy_map: dict | None = None) ->
     )
 
 
+def _allocated_active_deal_qty(
+    db: Session, batch_id: str, *, exclude_deal_id: str | None = None
+) -> Decimal:
+    """Total quantity already committed across active deals for a batch."""
+    stmt = select(func.coalesce(func.sum(Deal.available_quantity), 0)).where(
+        Deal.batch_id == batch_id,
+        Deal.status == DealStatus.ACTIVE,
+    )
+    if exclude_deal_id:
+        stmt = stmt.where(Deal.id != exclude_deal_id)
+    total = db.scalar(stmt)
+    return Decimal(str(total or 0))
+
+
 def create_deal(db: Session, user: User, payload: DealCreateRequest) -> DealResponse:
     batch = db.scalar(
-        select(InventoryBatch).where(
-            InventoryBatch.id == payload.batch_id, InventoryBatch.seller_user_id == user.id
+        select(InventoryBatch)
+        .where(
+            InventoryBatch.id == payload.batch_id,
+            InventoryBatch.seller_user_id == user.id,
         )
+        .with_for_update()
     )
     if batch is None:
         raise NotFoundException("Batch not found")
@@ -892,9 +909,12 @@ def create_deal(db: Session, user: User, payload: DealCreateRequest) -> DealResp
     safe, safety_reason = check_batch_sale_safety(batch, today, policy)
     if not safe:
         raise AppException(safety_reason or "Cannot publish a deal for this batch", status_code=400)
-    if payload.available_quantity > batch.quantity:
+    already_allocated = _allocated_active_deal_qty(db, batch.id)
+    remaining_allocatable = max(Decimal("0"), batch.quantity - already_allocated)
+    if payload.available_quantity > remaining_allocatable:
         raise AppException(
-            f"Deal quantity ({payload.available_quantity}) exceeds batch stock ({batch.quantity})",
+            f"Deal quantity ({payload.available_quantity}) exceeds unallocated batch stock "
+            f"({remaining_allocatable} of {batch.quantity} remaining)",
             status_code=400,
         )
 
@@ -1002,8 +1022,21 @@ def update_deal(
         )
         price_changed = True
     if payload.available_quantity is not None:
-        if deal.batch and payload.available_quantity > deal.batch.quantity:
-            raise AppException("Available deal quantity exceeds batch stock", status_code=400)
+        if deal.batch:
+            effective_status = payload.status or deal.status
+            if effective_status == DealStatus.ACTIVE:
+                other_allocated = _allocated_active_deal_qty(
+                    db, deal.batch_id, exclude_deal_id=deal.id
+                )
+                remaining_allocatable = max(Decimal("0"), deal.batch.quantity - other_allocated)
+                if payload.available_quantity > remaining_allocatable:
+                    raise AppException(
+                        f"Available deal quantity ({payload.available_quantity}) exceeds "
+                        f"unallocated batch stock ({remaining_allocatable})",
+                        status_code=400,
+                    )
+            elif payload.available_quantity > deal.batch.quantity:
+                raise AppException("Available deal quantity exceeds batch stock", status_code=400)
         deal.available_quantity = payload.available_quantity
         if payload.available_quantity == 0:
             deal.status = DealStatus.SOLD_OUT
@@ -1021,6 +1054,21 @@ def update_deal(
                 if not safe:
                     raise AppException(
                         safety_reason or "Cannot reactivate an unsafe or expired deal",
+                        status_code=400,
+                    )
+                other_allocated = _allocated_active_deal_qty(
+                    db, deal.batch_id, exclude_deal_id=deal.id
+                )
+                remaining_allocatable = max(Decimal("0"), deal.batch.quantity - other_allocated)
+                target_qty = (
+                    payload.available_quantity
+                    if payload.available_quantity is not None
+                    else deal.available_quantity
+                )
+                if target_qty > remaining_allocatable:
+                    raise AppException(
+                        f"Cannot reactivate deal: {target_qty} units exceeds unallocated "
+                        f"batch stock ({remaining_allocatable})",
                         status_code=400,
                     )
             if deal.expiry_date < today:
