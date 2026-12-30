@@ -384,6 +384,13 @@ export function InventoryDetailModal({
   const [quantity, setQuantity] = useState("1");
   const [buyPrice, setBuyPrice] = useState("0");
   const [sellPrice, setSellPrice] = useState("");
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaName, setMetaName] = useState(inventory.name);
+  const [metaBrand, setMetaBrand] = useState(inventory.brand || "");
+  const [metaSku, setMetaSku] = useState(inventory.sku || "");
+  const [metaBarcode, setMetaBarcode] = useState(inventory.barcode || "");
+  const [metaUnit, setMetaUnit] = useState(inventory.unit);
+  const [metaLowStock, setMetaLowStock] = useState(inventory.low_stock_threshold);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -396,8 +403,54 @@ export function InventoryDetailModal({
               Total active stock: {inventory.total_quantity} {inventory.unit} · {inventory.batch_count} batch(es)
             </p>
           </div>
-          <button type="button" className="btn-text btn-sm" onClick={onClose}>Close</button>
+          <div className="row" style={{ gap: 4 }}>
+            <button
+              type="button"
+              className="btn-text btn-sm"
+              onClick={() => setEditingMeta((v) => !v)}
+            >
+              {editingMeta ? "Cancel edit" : "Edit item"}
+            </button>
+            <button type="button" className="btn-text btn-sm" onClick={onClose}>Close</button>
+          </div>
         </div>
+
+        {editingMeta && (
+          <form
+            className="ex-card stack-sm"
+            style={{ padding: 12 }}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await api.updateInventory(inventory.id, {
+                  name: metaName.trim(),
+                  brand: metaBrand.trim() || null,
+                  sku: metaSku.trim() || null,
+                  barcode: metaBarcode.trim() || null,
+                  unit: metaUnit.trim() || "unit",
+                  low_stock_threshold: Math.max(0, Number(metaLowStock) || 0),
+                });
+                setEditingMeta(false);
+                onFlash("Inventory details updated.");
+                onReload(inventory.id);
+              } catch (err) {
+                onFlash((err as Error).message, true);
+              }
+            }}
+          >
+            <input className="ex-input" required placeholder="Product name *" value={metaName} onChange={(e) => setMetaName(e.target.value)} />
+            <div className="list-grid-2">
+              <input className="ex-input" placeholder="Brand" value={metaBrand} onChange={(e) => setMetaBrand(e.target.value)} />
+              <input className="ex-input" placeholder="SKU" value={metaSku} onChange={(e) => setMetaSku(e.target.value)} />
+            </div>
+            <div className="list-grid-2">
+              <input className="ex-input" placeholder="Barcode" value={metaBarcode} onChange={(e) => setMetaBarcode(e.target.value)} />
+              <input className="ex-input" placeholder="Unit" value={metaUnit} onChange={(e) => setMetaUnit(e.target.value)} />
+            </div>
+            <input className="ex-input" type="number" min="0" step="any" placeholder="Low-stock threshold" value={metaLowStock} onChange={(e) => setMetaLowStock(e.target.value)} />
+            <button type="submit" className="btn-primary btn-sm">Save item details</button>
+          </form>
+        )}
 
         <h3 className="type-title-small">Batches (expiry-ordered)</h3>
         {inventory.batches.length === 0 ? (

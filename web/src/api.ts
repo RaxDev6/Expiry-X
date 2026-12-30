@@ -250,6 +250,9 @@ export const api = {
       access_token: string;
       refresh_token: string;
       needs_role_selection?: boolean;
+      auth_state?: string;
+      active_profile_id?: string | null;
+      profiles?: UserProfile[];
       user: { id: string; email: string; role: string; display_name?: string };
     }>("/auth/firebase", {
       method: "POST",
@@ -260,6 +263,15 @@ export const api = {
             ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
             : "UTC",
       }),
+    }),
+  selectRole: (role: "consumer" | "seller") =>
+    apiFetch<{
+      access_token: string;
+      refresh_token: string;
+      user: { id: string; email: string; role: string; display_name?: string };
+    }>("/auth/role", {
+      method: "POST",
+      body: JSON.stringify({ role }),
     }),
   getConsumerDashboard: () => apiFetch<ConsumerDashboard>("/consumer/dashboard"),
   listConsumerProducts: (params: {

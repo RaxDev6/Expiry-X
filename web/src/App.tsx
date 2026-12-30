@@ -3,6 +3,13 @@ import { api, clearSession, getStoredToken, saveSession } from "./api";
 import { REALTIME_EVENTS, realtimeClient } from "./realtime";
 import { AndroidDownloadButton } from "./components/AndroidDownloadButton";
 import { LandingView } from "./components/LandingView";
+import { ProfileSelectorView, RoleSelectionView } from "./components/AuthOnboardingViews";
+import {
+  consumeGoogleRedirectIdToken,
+  isFirebaseConfigured,
+  signInWithGoogleGetIdToken,
+  signOutFirebase,
+} from "./firebase";
 import { ScanProductView } from "./components/ScanProductView";
 import {
   InventoryDetailModal,
@@ -63,6 +70,7 @@ import type {
   NearbyShop,
   NotificationItem,
   NotificationPreference,
+  OrderItem,
   PersonalizedDeals,
   ProductReportItem,
   SellerAnalytics,
@@ -74,6 +82,8 @@ import type {
 
 type View =
   | "landing"
+  | "role-select"
+  | "profile-select"
   | "consumer-home"
   | "consumer-scan"
   | "consumer-products"
@@ -82,6 +92,7 @@ type View =
   | "for-you"
   | "shops"
   | "saved"
+  | "consumer-orders"
   | "seller-dashboard"
   | "seller-inventory"
   | "seller-expiry"
@@ -90,6 +101,7 @@ type View =
   | "seller-activity"
   | "seller-intel"
   | "seller-deals"
+  | "seller-orders"
   | "admin-dashboard"
   | "notifications"
   | "analytics"
@@ -214,6 +226,8 @@ export default function App() {
   const [consumerProducts, setConsumerProducts] = useState<ConsumerProduct[]>([]);
   const [productSearch, setProductSearch] = useState("");
   const [productStatusFilter, setProductStatusFilter] = useState("all");
+  const [productCategoryFilter, setProductCategoryFilter] = useState("");
+  const [orders, setOrders] = useState<OrderItem[]>([]);
   const [showAddProduct, setShowAddProduct] = useState(false);
   const [newProdName, setNewProdName] = useState("");
   const [newProdBrand, setNewProdBrand] = useState("");
@@ -238,6 +252,9 @@ export default function App() {
   const [authOtp, setAuthOtp] = useState("");
   const [authNewPass, setAuthNewPass] = useState("");
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [calendarCursor, setCalendarCursor] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -468,6 +485,12 @@ export default function App() {
     if (view === "consumer-products" || view === "consumer-calendar") loadConsumerProducts();
     if (view === "shops") loadShops();
     if (view === "for-you" || view === "saved") loadConsumerExtras();
+    if (view === "consumer-orders") {
+      api.getConsumerOrders().then(setOrders).catch((e) => flash((e as Error).message, true));
+    }
+    if (view === "seller-orders") {
+      api.getSellerOrders().then(setOrders).catch((e) => flash((e as Error).message, true));
+    }
     if (
       view === "seller-dashboard" ||
       view === "seller-inventory" ||
@@ -661,6 +684,7 @@ export default function App() {
         { id: "seller-import", label: "CSV Import", shortLabel: "CSV", icon: () => <IconUpload size={20} /> },
         { id: "seller-activity", label: "Activity Log", shortLabel: "Log", icon: () => <IconHistory size={20} /> },
         { id: "seller-deals", label: "Deals (Optional)", shortLabel: "Deals", icon: () => <IconTag size={20} /> },
+        { id: "seller-orders", label: "Orders", shortLabel: "Orders", icon: () => <IconHistory size={20} /> },
         { id: "seller-intel", label: "Intelligence", shortLabel: "Intel", icon: () => <IconSparkles size={20} /> },
         { id: "analytics", label: "Analytics", shortLabel: "Analytics", icon: () => <IconAnalytics size={20} /> },
         { id: "notifications", label: "Alerts", shortLabel: "Alerts", icon: () => <IconBell size={20} /> },
@@ -676,6 +700,7 @@ export default function App() {
         { id: "notifications", label: "Alerts", shortLabel: "Alerts", icon: () => <IconBell size={20} /> },
         { id: "analytics", label: "Analytics", shortLabel: "Analytics", icon: () => <IconAnalytics size={20} /> },
         { id: "deals", label: "Near-Expiry Deals", shortLabel: "Deals", icon: () => <IconTag size={20} /> },
+        { id: "consumer-orders", label: "Reservations", shortLabel: "Orders", icon: () => <IconHistory size={20} /> },
         { id: "shops", label: "Nearby Shops", shortLabel: "Shops", icon: () => <IconStorefront size={20} /> },
         {
           id: "saved",
@@ -712,6 +737,14 @@ export default function App() {
       title: "ExpiryX",
       subtitle: "Smart product expiry tracking & inventory management",
     },
+    "role-select": {
+      title: "Welcome to ExpiryX",
+      subtitle: "Choose how you would like to use ExpiryX",
+    },
+    "profile-select": {
+      title: "Who's using ExpiryX?",
+      subtitle: "Select a profile linked to your Google account",
+    },
     "consumer-home": {
       title: consumerDashboard?.greeting_name
         ? `Hello, ${consumerDashboard.greeting_name}`
@@ -747,6 +780,14 @@ export default function App() {
     saved: {
       title: "Saved Deals",
       subtitle: "Tracked across web and Android",
+    },
+    "consumer-orders": {
+      title: "My Reservations",
+      subtitle: "Pickup orders synced across web and Android",
+    },
+    "seller-orders": {
+      title: "Store Reservations",
+      subtitle: "Manage pickup reservations from consumers",
     },
     "seller-dashboard": {
       title: sellerDashboard?.business_name || "Seller Dashboard",
@@ -835,14 +876,80 @@ export default function App() {
     }
   };
 
+  const finishFirebaseLogin = useCallback(async (idToken: string) => {
+    const res = await api.firebaseSignIn(idToken);
+    saveSession(res.access_token, res.refresh_token, res.user.role, res.user.email);
+    setRole(res.user.role);
+    setEmail(res.user.email);
+    setActiveProfileId(res.active_profile_id || null);
+    if (res.profiles && res.profiles.length > 0) {
+      setProfiles(res.profiles);
+    }
+    const authState = res.auth_state || (res.needs_role_selection ? "role_not_selected" : "ready");
+    if (authState === "multiple_profiles" || (res.profiles && res.profiles.length > 1)) {
+      if (!res.profiles || res.profiles.length === 0) {
+        const fetched = await api.getProfiles().catch(() => []);
+        setProfiles(fetched);
+      }
+      setView("profile-select");
+    } else if (
+      res.needs_role_selection ||
+      authState === "role_not_selected" ||
+      authState === "profile_incomplete"
+    ) {
+      setView("role-select");
+    } else {
+      setView(defaultViewForRole(res.user.role));
+      flash(`Signed in as ${res.user.email}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isFirebaseConfigured()) return;
+    let active = true;
+    consumeGoogleRedirectIdToken()
+      .then((idToken) => {
+        if (!active || !idToken) return;
+        setGoogleLoading(true);
+        setGoogleAuthError(null);
+        return finishFirebaseLogin(idToken);
+      })
+      .catch((err) => {
+        if (active) setGoogleAuthError((err as Error).message);
+      })
+      .finally(() => {
+        if (active) setGoogleLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [finishFirebaseLogin]);
+
+  const handleGoogleSignIn = async () => {
+    setGoogleAuthError(null);
+    setGoogleLoading(true);
+    try {
+      const idToken = await signInWithGoogleGetIdToken();
+      if (!idToken) return; // Redirect flow or user closed popup
+      await finishFirebaseLogin(idToken);
+    } catch (err) {
+      setGoogleAuthError((err as Error).message || "Google sign-in failed.");
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
   const handleLogout = async () => {
     const refresh = localStorage.getItem("expiryx_refresh_token");
     if (getStoredToken()) {
       await api.logout(refresh).catch(() => undefined);
     }
+    await signOutFirebase();
     clearSession();
     setRole(null);
     setEmail(null);
+    setActiveProfileId(null);
+    setGoogleAuthError(null);
     setSellerIntel(null);
     setSellerDashboard(null);
     setSellerInventory([]);
@@ -1367,13 +1474,149 @@ export default function App() {
       </div>
     ) : null;
 
+  if (view === "role-select") {
+    return (
+      <RoleSelectionView
+        isDarkActive={isDarkActive}
+        isLoading={googleLoading}
+        error={googleAuthError}
+        onToggleTheme={cycleQuickTheme}
+        onContinue={async (selectedRole) => {
+          setGoogleLoading(true);
+          setGoogleAuthError(null);
+          try {
+            const res = await api.selectRole(selectedRole);
+            saveSession(res.access_token, res.refresh_token, res.user.role, res.user.email);
+            setRole(res.user.role);
+            setEmail(res.user.email);
+            setView(defaultViewForRole(res.user.role));
+            flash(`Welcome to ExpiryX (${res.user.role})!`);
+          } catch (err) {
+            setGoogleAuthError((err as Error).message);
+          } finally {
+            setGoogleLoading(false);
+          }
+        }}
+        onSignOut={() => void handleLogout()}
+      />
+    );
+  }
+
+  if (view === "profile-select") {
+    return (
+      <>
+        <ProfileSelectorView
+          profiles={profiles}
+          initialSelectedId={activeProfileId}
+          isDarkActive={isDarkActive}
+          isLoading={googleLoading}
+          error={googleAuthError}
+          onToggleTheme={cycleQuickTheme}
+          onContinue={async (profileId) => {
+            setGoogleLoading(true);
+            setGoogleAuthError(null);
+            try {
+              const res = await api.switchProfile(profileId);
+              saveSession(res.access_token, res.refresh_token, res.user.role, res.user.email);
+              setRole(res.user.role);
+              setEmail(res.user.email);
+              setActiveProfileId(res.active_profile_id || profileId);
+              setView(defaultViewForRole(res.user.role));
+            } catch (err) {
+              setGoogleAuthError((err as Error).message);
+            } finally {
+              setGoogleLoading(false);
+            }
+          }}
+          onAddProfile={() => setShowProfilePicker(true)}
+          onSignOut={() => void handleLogout()}
+        />
+        {showProfilePicker && (
+          <div className="modal-backdrop" onClick={() => setShowProfilePicker(false)}>
+            <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+              <div className="sheet-handle" />
+              <h2 className="type-title-large">Add new profile</h2>
+              <select
+                className="ex-select"
+                value={newProfileRole}
+                onChange={(e) => setNewProfileRole(e.target.value as "consumer" | "seller")}
+              >
+                <option value="consumer">Consumer</option>
+                <option value="seller">Seller</option>
+              </select>
+              <input
+                className="ex-input"
+                placeholder="Profile name"
+                value={newProfileName}
+                onChange={(e) => setNewProfileName(e.target.value)}
+              />
+              {newProfileRole === "seller" && (
+                <>
+                  <input
+                    className="ex-input"
+                    placeholder="Business name"
+                    value={newBizName}
+                    onChange={(e) => setNewBizName(e.target.value)}
+                  />
+                  <input
+                    className="ex-input"
+                    placeholder="Business address"
+                    value={newBizAddr}
+                    onChange={(e) => setNewBizAddr(e.target.value)}
+                  />
+                </>
+              )}
+              <div className="row" style={{ gap: 10 }}>
+                <button type="button" className="btn-secondary flex-1" onClick={() => setShowProfilePicker(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary flex-1"
+                  onClick={async () => {
+                    try {
+                      const res = await api.createProfile({
+                        role: newProfileRole,
+                        profile_name: newProfileName,
+                        business_name: newProfileRole === "seller" ? newBizName : undefined,
+                        owner_name: newProfileRole === "seller" ? newProfileName : undefined,
+                        business_address: newProfileRole === "seller" ? newBizAddr : undefined,
+                      });
+                      saveSession(res.access_token, res.refresh_token, res.user.role, res.user.email);
+                      setRole(res.user.role);
+                      setProfiles(res.profiles);
+                      setNewProfileName("");
+                      setNewBizName("");
+                      setNewBizAddr("");
+                      setShowProfilePicker(false);
+                      setView(defaultViewForRole(res.user.role));
+                      flash("New profile created!");
+                    } catch (e) {
+                      setGoogleAuthError((e as Error).message);
+                    }
+                  }}
+                >
+                  Create profile
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
   if (view === "landing" && !role) {
     return (
       <>
         <LandingView
           isDarkActive={isDarkActive}
+          googleLoading={googleLoading}
+          googleConfigured={isFirebaseConfigured()}
+          authError={googleAuthError}
           onToggleTheme={cycleQuickTheme}
-          onOpenSignIn={() => {
+          onGoogleSignIn={() => void handleGoogleSignIn()}
+          onOpenEmailSignIn={() => {
             setAuthTab("login");
             setShowAuth(true);
           }}
@@ -1381,7 +1624,6 @@ export default function App() {
             setAuthTab("register");
             setShowAuth(true);
           }}
-          onBrowseDeals={() => setView("deals")}
         />
         {renderAuthModal()}
       </>
@@ -1786,7 +2028,36 @@ export default function App() {
                 ))}
               </div>
 
-              {consumerProducts.length === 0 ? (
+              {categories.length > 0 && (
+                <div className="chip-row">
+                  <button
+                    type="button"
+                    className={`filter-chip ${productCategoryFilter === "" ? "active" : ""}`}
+                    onClick={() => setProductCategoryFilter("")}
+                  >
+                    All categories
+                  </button>
+                  {categories.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      className={`filter-chip ${productCategoryFilter === cat.id ? "active" : ""}`}
+                      onClick={() =>
+                        setProductCategoryFilter(productCategoryFilter === cat.id ? "" : cat.id)
+                      }
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {(() => {
+                const visibleProducts = productCategoryFilter
+                  ? consumerProducts.filter((p) => p.category_id === productCategoryFilter || p.category?.id === productCategoryFilter)
+                  : consumerProducts;
+                return visibleProducts.length === 0;
+              })() ? (
                 <div className="state-view">
                   <div className="state-icon">
                     <IconInventory size={40} />
@@ -1808,7 +2079,10 @@ export default function App() {
                 </div>
               ) : (
                 <div className="list-grid">
-                  {consumerProducts.map((prod) => (
+                  {(productCategoryFilter
+                    ? consumerProducts.filter((p) => p.category_id === productCategoryFilter || p.category?.id === productCategoryFilter)
+                    : consumerProducts
+                  ).map((prod) => (
                     <div key={prod.id} className="ex-card">
                       <div className="product-row-body">
                         <img
@@ -2844,22 +3118,42 @@ export default function App() {
           {/* SELLER DEALS (mirrors SellerDealsScreen in SellerScreens.kt) */}
           {view === "seller-deals" && (
             <section className="stack-md">
-              <div className="chip-row">
-                {[
-                  ["all", "All"],
-                  ["active", "Active"],
-                  ["inactive", "Inactive"],
-                  ["expired", "Expired"],
-                ].map(([key, label]) => (
+              <div className="row-between row-wrap">
+                <div className="chip-row">
+                  {[
+                    ["all", "All"],
+                    ["active", "Active"],
+                    ["inactive", "Inactive"],
+                    ["expired", "Expired"],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`filter-chip ${sellerDealFilter === key ? "active" : ""}`}
+                      onClick={() => setSellerDealFilter(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {sellerDeals.some((d) => d.status === "expired" || d.status === "sold_out") && (
                   <button
-                    key={key}
                     type="button"
-                    className={`filter-chip ${sellerDealFilter === key ? "active" : ""}`}
-                    onClick={() => setSellerDealFilter(key)}
+                    className="btn-text btn-sm"
+                    onClick={async () => {
+                      try {
+                        const res = await api.cleanupExpiredDeals();
+                        flash(res.message);
+                        loadSellerData();
+                        loadDeals();
+                      } catch (e) {
+                        flash((e as Error).message, true);
+                      }
+                    }}
                   >
-                    {label}
+                    Cleanup expired
                   </button>
-                ))}
+                )}
               </div>
 
               {filteredSellerDeals.length === 0 ? (
@@ -2898,21 +3192,146 @@ export default function App() {
                         <span className="detail-row-label">Expires</span>
                         <span className="detail-row-value">{d.expiry_date}</span>
                       </div>
-                      {(d.status === "active" || d.status === "inactive") && (
+                      <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                        {(d.status === "active" || d.status === "inactive") && (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm flex-1"
+                            onClick={async () => {
+                              await api.updateSellerDealStatus(
+                                d.id,
+                                d.status === "active" ? "inactive" : "active"
+                              );
+                              loadSellerData();
+                              loadDeals();
+                            }}
+                          >
+                            {d.status === "active" ? "Disable" : "Enable"}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="btn-secondary btn-sm btn-full"
-                          style={{ marginTop: 4 }}
+                          className="btn-danger btn-sm"
                           onClick={async () => {
-                            await api.updateSellerDealStatus(
-                              d.id,
-                              d.status === "active" ? "inactive" : "active"
-                            );
-                            loadSellerData();
-                            loadDeals();
+                            try {
+                              await api.deleteSellerDeal(d.id);
+                              flash(`Deleted deal "${d.title}".`);
+                              loadSellerData();
+                              loadDeals();
+                            } catch (e) {
+                              flash((e as Error).message, true);
+                            }
                           }}
                         >
-                          {d.status === "active" ? "Disable" : "Enable"}
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* CONSUMER & SELLER ORDERS (mirrors ConsumerOrdersScreen / SellerOrdersScreen) */}
+          {(view === "consumer-orders" || view === "seller-orders") && (
+            <section className="stack-md">
+              <div className="row-between">
+                <p className="type-body-small">
+                  {view === "consumer-orders"
+                    ? "Your pickup reservations synced across web and Android."
+                    : "Manage incoming pickup reservations for discounted near-expiry stock."}
+                </p>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => {
+                    const req = view === "consumer-orders" ? api.getConsumerOrders() : api.getSellerOrders();
+                    req.then(setOrders).catch((e) => flash((e as Error).message, true));
+                  }}
+                >
+                  <IconRefresh size={14} />
+                  Refresh
+                </button>
+              </div>
+              {orders.length === 0 ? (
+                <div className="state-view">
+                  <div className="state-icon">
+                    <IconHistory size={40} />
+                  </div>
+                  <h3 className="type-title-medium">No reservations yet</h3>
+                  <p className="state-subtitle">
+                    {view === "consumer-orders"
+                      ? "Pickup reservations you place on near-expiry deals appear here."
+                      : "Consumer pickup reservations for your discounted batches appear here."}
+                  </p>
+                </div>
+              ) : (
+                <div className="list-grid">
+                  {orders.map((ord) => (
+                    <div key={ord.id} className="ex-card">
+                      <div className="row-between">
+                        <strong className="type-title-medium truncate">{ord.item_name}</strong>
+                        <span className="status-pill status-primary">{ord.status}</span>
+                      </div>
+                      <p className="type-body-small">
+                        Qty {ord.quantity} · Total ${ord.total_price} ({ord.fulfillment_type})
+                      </p>
+                      {(view === "seller-orders" ? ord.consumer_name : ord.seller_name) && (
+                        <p className="type-label-small" style={{ color: "var(--md-on-surface-variant)", margin: 0 }}>
+                          {view === "seller-orders" ? `Buyer: ${ord.consumer_name}` : `Store: ${ord.seller_name}`}
+                        </p>
+                      )}
+                      {view === "seller-orders" && ord.status === "pending" && (
+                        <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="btn-primary btn-sm flex-1"
+                            onClick={async () => {
+                              try {
+                                await api.updateOrderStatus(ord.id, "confirmed");
+                                flash("Reservation confirmed.");
+                                setOrders(await api.getSellerOrders());
+                              } catch (e) {
+                                flash((e as Error).message, true);
+                              }
+                            }}
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-danger btn-sm"
+                            onClick={async () => {
+                              try {
+                                await api.updateOrderStatus(ord.id, "cancelled");
+                                flash("Reservation cancelled.");
+                                setOrders(await api.getSellerOrders());
+                              } catch (e) {
+                                flash((e as Error).message, true);
+                              }
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                      {view === "seller-orders" && ord.status === "confirmed" && (
+                        <button
+                          type="button"
+                          className="btn-primary btn-sm btn-full"
+                          style={{ marginTop: 4 }}
+                          onClick={async () => {
+                            try {
+                              await api.updateOrderStatus(ord.id, "completed");
+                              flash("Marked as completed.");
+                              setOrders(await api.getSellerOrders());
+                            } catch (e) {
+                              flash((e as Error).message, true);
+                            }
+                          }}
+                        >
+                          Mark completed
                         </button>
                       )}
                     </div>
