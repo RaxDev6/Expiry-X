@@ -1,0 +1,182 @@
+package com.expiryx.ui.seller
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.expiryx.core.NetworkResult
+import com.expiryx.data.remote.dto.*
+import com.expiryx.data.repository.SellerRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class SellerUiState(
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val message: String? = null,
+    val dashboard: SellerDashboardDto? = null,
+    val inventory: List<InventoryDto> = emptyList(),
+    val selectedInventory: InventoryDto? = null,
+    val expiryBuckets: SellerExpiryBucketsDto? = null,
+    val deals: List<DealDto> = emptyList(),
+    val orders: List<OrderDto> = emptyList(),
+    val analytics: SellerAnalyticsDto? = null,
+    val actionCompleted: Boolean = false
+)
+
+@HiltViewModel
+class SellerViewModel @Inject constructor(
+    private val sellerRepository: SellerRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(SellerUiState())
+    val uiState: StateFlow<SellerUiState> = _uiState.asStateFlow()
+
+    fun consumeActionFlag() {
+        _uiState.value = _uiState.value.copy(actionCompleted = false)
+    }
+
+    fun loadDashboard() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = sellerRepository.getDashboard()) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, dashboard = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun loadInventory(search: String? = null) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = sellerRepository.getInventory(search)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, inventory = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun loadInventoryDetail(id: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = sellerRepository.getInventoryDetail(id)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, selectedInventory = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun createInventory(req: InventoryCreateRequest) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, actionCompleted = false)
+            when (val res = sellerRepository.createInventory(req)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    selectedInventory = res.data,
+                    actionCompleted = true
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun createBatch(req: BatchCreateRequest) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, actionCompleted = false)
+            when (val res = sellerRepository.createBatch(req)) {
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(isLoading = false, actionCompleted = true, message = "Batch added")
+                    loadInventoryDetail(req.inventoryId)
+                }
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun applyBatchAction(batchId: String, action: String, qty: String, inventoryId: String? = null) {
+        viewModelScope.launch {
+            when (val res = sellerRepository.applyBatchAction(batchId, action, qty)) {
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(message = "Updated batch stock")
+                    if (inventoryId != null) loadInventoryDetail(inventoryId) else loadExpiryBuckets()
+                }
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
+            }
+        }
+    }
+
+    fun loadExpiryBuckets() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = sellerRepository.getExpiryBuckets()) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, expiryBuckets = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun loadDeals() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = sellerRepository.getDeals()) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, deals = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun createDeal(req: DealCreateRequest) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, actionCompleted = false)
+            when (val res = sellerRepository.createDeal(req)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    actionCompleted = true,
+                    message = "Deal published"
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun toggleDealActive(deal: DealDto) {
+        val next = if (deal.status == "active") "inactive" else "active"
+        viewModelScope.launch {
+            when (val res = sellerRepository.updateDealStatus(deal.id, next)) {
+                is NetworkResult.Success -> loadDeals()
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
+            }
+        }
+    }
+
+    fun loadOrders() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true)
+            when (val res = sellerRepository.getOrders()) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, orders = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun updateOrderStatus(orderId: String, status: String) {
+        viewModelScope.launch {
+            when (val res = sellerRepository.updateOrderStatus(orderId, status)) {
+                is NetworkResult.Success -> loadOrders()
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
+            }
+        }
+    }
+
+    fun loadAnalytics() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = sellerRepository.getAnalytics()) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, analytics = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+}

@@ -1,0 +1,389 @@
+package com.expiryx.ui.navigation
+
+import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.expiryx.core.SessionManager
+import com.expiryx.core.SessionState
+import com.expiryx.ui.admin.AdminDashboardScreen
+import com.expiryx.ui.auth.ForgotPasswordScreen
+import com.expiryx.ui.auth.LoginScreen
+import com.expiryx.ui.auth.RegisterScreen
+import com.expiryx.ui.auth.VerifyEmailScreen
+import com.expiryx.ui.consumer.*
+import com.expiryx.ui.notifications.NotificationsScreen
+import com.expiryx.ui.onboarding.OnboardingScreen
+import com.expiryx.ui.onboarding.RoleSelectionScreen
+import com.expiryx.ui.seller.*
+import com.expiryx.ui.settings.ProfileScreen
+import kotlinx.coroutines.launch
+
+object Routes {
+    const val ONBOARDING = "onboarding"
+    const val ROLE_SELECT = "role_select"
+    const val LOGIN = "login"
+    const val REGISTER = "register/{role}"
+    const val FORGOT_PASSWORD = "forgot_password"
+    const val VERIFY_EMAIL = "verify_email/{email}/{role}?otp={otp}"
+
+    // Consumer tabs
+    const val CONSUMER_HOME = "consumer/home"
+    const val CONSUMER_PRODUCTS = "consumer/products"
+    const val CONSUMER_DISCOVER = "consumer/discover"
+    const val CONSUMER_NOTIFICATIONS = "consumer/notifications"
+    const val CONSUMER_PROFILE = "consumer/profile"
+
+    // Consumer detail routes
+    const val CONSUMER_PRODUCT_FORM = "consumer/product_form?id={id}&barcode={barcode}"
+    const val CONSUMER_PRODUCT_DETAIL = "consumer/product/{id}"
+    const val CONSUMER_BARCODE_SCAN = "consumer/barcode_scan"
+    const val CONSUMER_ANALYTICS = "consumer/analytics"
+    const val CONSUMER_DEAL_DETAIL = "consumer/deal/{id}"
+    const val CONSUMER_FAVORITES = "consumer/favorites"
+    const val CONSUMER_ORDERS = "consumer/orders"
+
+    // Seller tabs
+    const val SELLER_DASHBOARD = "seller/dashboard"
+    const val SELLER_INVENTORY = "seller/inventory"
+    const val SELLER_EXPIRY = "seller/expiry"
+    const val SELLER_DEALS = "seller/deals"
+    const val SELLER_PROFILE = "seller/profile"
+
+    // Seller detail routes
+    const val SELLER_ADD_INVENTORY = "seller/add_inventory"
+    const val SELLER_INVENTORY_DETAIL = "seller/inventory/{id}"
+    const val SELLER_ADD_BATCH = "seller/add_batch/{inventoryId}"
+    const val SELLER_CREATE_DEAL = "seller/create_deal/{batchId}"
+    const val SELLER_ANALYTICS = "seller/analytics"
+    const val SELLER_ORDERS = "seller/orders"
+
+    // Admin
+    const val ADMIN_DASHBOARD = "admin/dashboard"
+}
+
+private data class BottomNavItem(val route: String, val label: String, val icon: ImageVector)
+
+private val consumerTabs = listOf(
+    BottomNavItem(Routes.CONSUMER_HOME, "Home", Icons.Outlined.Home),
+    BottomNavItem(Routes.CONSUMER_PRODUCTS, "Products", Icons.Outlined.Inventory2),
+    BottomNavItem(Routes.CONSUMER_DISCOVER, "Discover", Icons.Outlined.LocalOffer),
+    BottomNavItem(Routes.CONSUMER_NOTIFICATIONS, "Alerts", Icons.Outlined.Notifications),
+    BottomNavItem(Routes.CONSUMER_PROFILE, "Profile", Icons.Outlined.PersonOutline)
+)
+
+private val sellerTabs = listOf(
+    BottomNavItem(Routes.SELLER_DASHBOARD, "Dashboard", Icons.Outlined.Dashboard),
+    BottomNavItem(Routes.SELLER_INVENTORY, "Inventory", Icons.Outlined.Inventory2),
+    BottomNavItem(Routes.SELLER_EXPIRY, "Expiry", Icons.Outlined.Schedule),
+    BottomNavItem(Routes.SELLER_DEALS, "Deals", Icons.Outlined.LocalOffer),
+    BottomNavItem(Routes.SELLER_PROFILE, "Profile", Icons.Outlined.PersonOutline)
+)
+
+@Composable
+fun ExpiryXAppRoot(sessionManager: SessionManager) {
+    val navController = rememberNavController()
+    val session by sessionManager.sessionFlow.collectAsState(initial = null)
+    val scope = rememberCoroutineScope()
+
+    val currentSession = session ?: return
+
+    val startDestination = remember(currentSession.isAuthenticated, currentSession.role, currentSession.onboardingSeen) {
+        when {
+            currentSession.isAuthenticated && currentSession.role == "consumer" -> Routes.CONSUMER_HOME
+            currentSession.isAuthenticated && currentSession.role == "seller" -> Routes.SELLER_DASHBOARD
+            currentSession.isAuthenticated && currentSession.role == "admin" -> Routes.ADMIN_DASHBOARD
+            currentSession.onboardingSeen -> Routes.LOGIN
+            else -> Routes.ONBOARDING
+        }
+    }
+
+    val navBackStack by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStack?.destination?.route
+
+    val activeTabs = when (currentRoute) {
+        in consumerTabs.map { it.route } -> consumerTabs
+        in sellerTabs.map { it.route } -> sellerTabs
+        else -> emptyList()
+    }
+
+    fun navigateToRoleHome(role: String) {
+        val target = when (role) {
+            "seller" -> Routes.SELLER_DASHBOARD
+            "admin" -> Routes.ADMIN_DASHBOARD
+            else -> Routes.CONSUMER_HOME
+        }
+        navController.navigate(target) {
+            popUpTo(0) { inclusive = true }
+        }
+    }
+
+    fun navigateToLogin() {
+        navController.navigate(Routes.LOGIN) {
+            popUpTo(0) { inclusive = true }
+        }
+    }
+
+    Scaffold(
+        bottomBar = {
+            if (activeTabs.isNotEmpty()) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    activeTabs.forEach { tab ->
+                        NavigationBarItem(
+                            selected = currentRoute == tab.route,
+                            onClick = {
+                                if (currentRoute != tab.route) {
+                                    navController.navigate(tab.route) {
+                                        popUpTo(activeTabs.first().route) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                }
+                            },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label, maxLines = 1) }
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.padding(innerPadding)) {
+            ExpiryXNavGraph(
+                navController = navController,
+                startDestination = startDestination,
+                onOnboardingDone = { scope.launch { sessionManager.setOnboardingSeen() } },
+                onNavigateToRoleHome = ::navigateToRoleHome,
+                onLogout = {
+                    scope.launch { sessionManager.clearSession() }
+                    navigateToLogin()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpiryXNavGraph(
+    navController: NavHostController,
+    startDestination: String,
+    onOnboardingDone: () -> Unit,
+    onNavigateToRoleHome: (String) -> Unit,
+    onLogout: () -> Unit
+) {
+    NavHost(navController = navController, startDestination = startDestination) {
+        composable(Routes.ONBOARDING) {
+            OnboardingScreen(
+                onGetStarted = {
+                    onOnboardingDone()
+                    navController.navigate(Routes.ROLE_SELECT)
+                },
+                onLogin = {
+                    onOnboardingDone()
+                    navController.navigate(Routes.LOGIN)
+                }
+            )
+        }
+        composable(Routes.ROLE_SELECT) {
+            RoleSelectionScreen(
+                onSelectConsumer = { navController.navigate("register/consumer") },
+                onSelectSeller = { navController.navigate("register/seller") },
+                onBackToLogin = { navController.navigate(Routes.LOGIN) }
+            )
+        }
+        composable(Routes.LOGIN) {
+            LoginScreen(
+                onNavigateToRegister = { navController.navigate(Routes.ROLE_SELECT) },
+                onNavigateToForgotPassword = { navController.navigate(Routes.FORGOT_PASSWORD) },
+                onAuthenticated = onNavigateToRoleHome
+            )
+        }
+        composable(
+            route = Routes.REGISTER,
+            arguments = listOf(navArgument("role") { type = NavType.StringType })
+        ) { backStack ->
+            val role = backStack.arguments?.getString("role") ?: "consumer"
+            RegisterScreen(
+                role = role,
+                onBack = { navController.popBackStack() },
+                onRegistered = { email, userRole, devOtp ->
+                    val encodedEmail = Uri.encode(email)
+                    val encodedOtp = Uri.encode(devOtp ?: "")
+                    navController.navigate("verify_email/$encodedEmail/$userRole?otp=$encodedOtp") {
+                        popUpTo(Routes.LOGIN) { inclusive = true }
+                    }
+                }
+            )
+        }
+        composable(
+            route = Routes.VERIFY_EMAIL,
+            arguments = listOf(
+                navArgument("email") { type = NavType.StringType },
+                navArgument("role") { type = NavType.StringType },
+                navArgument("otp") { type = NavType.StringType; defaultValue = "" }
+            )
+        ) { backStack ->
+            val email = backStack.arguments?.getString("email") ?: ""
+            val role = backStack.arguments?.getString("role") ?: "consumer"
+            val otp = backStack.arguments?.getString("otp")?.ifBlank { null }
+            VerifyEmailScreen(email = email, role = role, devOtpHint = otp, onVerifiedOrSkip = onNavigateToRoleHome)
+        }
+        composable(Routes.FORGOT_PASSWORD) {
+            ForgotPasswordScreen(onBack = { navController.popBackStack() })
+        }
+
+        // Consumer
+        composable(Routes.CONSUMER_HOME) {
+            ConsumerHomeScreen(
+                onAddProduct = { navController.navigate("consumer/product_form") },
+                onScanBarcode = { navController.navigate(Routes.CONSUMER_BARCODE_SCAN) },
+                onOpenProduct = { id -> navController.navigate("consumer/product/$id") },
+                onOpenAnalytics = { navController.navigate(Routes.CONSUMER_ANALYTICS) }
+            )
+        }
+        composable(Routes.CONSUMER_PRODUCTS) {
+            MyProductsScreen(
+                onAddProduct = { navController.navigate("consumer/product_form") },
+                onScanBarcode = { navController.navigate(Routes.CONSUMER_BARCODE_SCAN) },
+                onOpenProduct = { id -> navController.navigate("consumer/product/$id") }
+            )
+        }
+        composable(
+            route = Routes.CONSUMER_PRODUCT_FORM,
+            arguments = listOf(
+                navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("barcode") { type = NavType.StringType; nullable = true; defaultValue = null }
+            )
+        ) { backStack ->
+            ProductFormScreen(
+                productId = backStack.arguments?.getString("id"),
+                prefilledBarcode = backStack.arguments?.getString("barcode"),
+                onBack = { navController.popBackStack() },
+                onScanBarcode = { navController.navigate(Routes.CONSUMER_BARCODE_SCAN) }
+            )
+        }
+        composable(
+            route = Routes.CONSUMER_PRODUCT_DETAIL,
+            arguments = listOf(navArgument("id") { type = NavType.StringType })
+        ) { backStack ->
+            val id = backStack.arguments?.getString("id") ?: return@composable
+            ProductDetailScreen(
+                productId = id,
+                onBack = { navController.popBackStack() },
+                onEdit = { editId -> navController.navigate("consumer/product_form?id=$editId") }
+            )
+        }
+        composable(Routes.CONSUMER_BARCODE_SCAN) {
+            BarcodeScannerScreen(
+                onBarcodeScanned = { code ->
+                    navController.navigate("consumer/product_form?barcode=${Uri.encode(code)}") {
+                        popUpTo(Routes.CONSUMER_BARCODE_SCAN) { inclusive = true }
+                    }
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(Routes.CONSUMER_ANALYTICS) {
+            ConsumerAnalyticsScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.CONSUMER_DISCOVER) {
+            DiscoverDealsScreen(
+                onOpenDeal = { id -> navController.navigate("consumer/deal/$id") },
+                onOpenFavorites = { navController.navigate(Routes.CONSUMER_FAVORITES) },
+                onOpenOrders = { navController.navigate(Routes.CONSUMER_ORDERS) }
+            )
+        }
+        composable(
+            route = Routes.CONSUMER_DEAL_DETAIL,
+            arguments = listOf(navArgument("id") { type = NavType.StringType })
+        ) { backStack ->
+            val id = backStack.arguments?.getString("id") ?: return@composable
+            DealDetailScreen(dealId = id, onBack = { navController.popBackStack() })
+        }
+        composable(Routes.CONSUMER_FAVORITES) {
+            FavoritesScreen(
+                onOpenDeal = { id -> navController.navigate("consumer/deal/$id") },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(Routes.CONSUMER_ORDERS) {
+            ConsumerOrdersScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.CONSUMER_NOTIFICATIONS) { NotificationsScreen() }
+        composable(Routes.CONSUMER_PROFILE) { ProfileScreen(onLoggedOut = onLogout) }
+
+        // Seller
+        composable(Routes.SELLER_DASHBOARD) {
+            SellerDashboardScreen(
+                onOpenAnalytics = { navController.navigate(Routes.SELLER_ANALYTICS) },
+                onOpenOrders = { navController.navigate(Routes.SELLER_ORDERS) },
+                onAddInventory = { navController.navigate(Routes.SELLER_ADD_INVENTORY) }
+            )
+        }
+        composable(Routes.SELLER_INVENTORY) {
+            SellerInventoryScreen(
+                onAddInventory = { navController.navigate(Routes.SELLER_ADD_INVENTORY) },
+                onOpenInventory = { id -> navController.navigate("seller/inventory/$id") }
+            )
+        }
+        composable(Routes.SELLER_ADD_INVENTORY) {
+            AddInventoryScreen(onBack = { navController.popBackStack() })
+        }
+        composable(
+            route = Routes.SELLER_INVENTORY_DETAIL,
+            arguments = listOf(navArgument("id") { type = NavType.StringType })
+        ) { backStack ->
+            val id = backStack.arguments?.getString("id") ?: return@composable
+            InventoryDetailScreen(
+                inventoryId = id,
+                onBack = { navController.popBackStack() },
+                onAddBatch = { invId -> navController.navigate("seller/add_batch/$invId") },
+                onCreateDeal = { batchId -> navController.navigate("seller/create_deal/$batchId") }
+            )
+        }
+        composable(
+            route = Routes.SELLER_ADD_BATCH,
+            arguments = listOf(navArgument("inventoryId") { type = NavType.StringType })
+        ) { backStack ->
+            val invId = backStack.arguments?.getString("inventoryId") ?: return@composable
+            AddBatchScreen(inventoryId = invId, onBack = { navController.popBackStack() })
+        }
+        composable(Routes.SELLER_EXPIRY) {
+            ExpiryManagementScreen(
+                onCreateDeal = { batchId -> navController.navigate("seller/create_deal/$batchId") }
+            )
+        }
+        composable(Routes.SELLER_DEALS) { SellerDealsScreen() }
+        composable(
+            route = Routes.SELLER_CREATE_DEAL,
+            arguments = listOf(navArgument("batchId") { type = NavType.StringType })
+        ) { backStack ->
+            val batchId = backStack.arguments?.getString("batchId") ?: return@composable
+            CreateDealScreen(batchId = batchId, onBack = { navController.popBackStack() })
+        }
+        composable(Routes.SELLER_ANALYTICS) {
+            SellerAnalyticsScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.SELLER_ORDERS) {
+            SellerOrdersScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.SELLER_PROFILE) { ProfileScreen(onLoggedOut = onLogout) }
+
+        // Admin
+        composable(Routes.ADMIN_DASHBOARD) {
+            AdminDashboardScreen(onLogout = onLogout)
+        }
+    }
+}

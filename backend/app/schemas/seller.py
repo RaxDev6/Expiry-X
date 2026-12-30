@@ -1,0 +1,274 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, Field
+
+from app.models.enums import (
+    BatchEventType,
+    DealStatus,
+    ExpiryStatus,
+    FulfillmentType,
+    OrderStatus,
+    StockStatus,
+    VerificationStatus,
+)
+from app.schemas.common import CategoryResponse, ORMModel
+
+
+class InventoryBatchCreateRequest(BaseModel):
+    inventory_id: str
+    batch_number: str = Field(min_length=1, max_length=80)
+    manufacturing_date: date | None = None
+    expiry_date: date
+    quantity: Decimal = Field(gt=0)
+    purchase_price: Decimal = Field(ge=0)
+    selling_price: Decimal = Field(gt=0)
+
+
+class InventoryBatchUpdateRequest(BaseModel):
+    batch_number: str | None = Field(default=None, min_length=1, max_length=80)
+    manufacturing_date: date | None = None
+    expiry_date: date | None = None
+    purchase_price: Decimal | None = Field(default=None, ge=0)
+    selling_price: Decimal | None = Field(default=None, gt=0)
+    quantity: Decimal | None = Field(default=None, ge=0)
+    note: str | None = Field(default=None, max_length=255)
+
+
+class BatchActionRequest(BaseModel):
+    action: str = Field(pattern="^(sold|damaged|removed_expired|restock)$")
+    quantity: Decimal = Field(gt=0)
+    note: str | None = Field(default=None, max_length=255)
+
+
+class InventoryBatchResponse(ORMModel):
+    id: str
+    inventory_id: str
+    inventory_name: str | None = None
+    batch_number: str
+    manufacturing_date: date | None = None
+    expiry_date: date
+    initial_quantity: Decimal
+    quantity: Decimal
+    sold_quantity: Decimal
+    damaged_quantity: Decimal
+    removed_quantity: Decimal
+    purchase_price: Decimal
+    selling_price: Decimal
+    stock_status: StockStatus
+    days_until_expiry: int
+    expiry_status: ExpiryStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+class InventoryCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    brand: str | None = Field(default=None, max_length=120)
+    category_id: str | None = None
+    category_name: str | None = None
+    sku: str | None = Field(default=None, max_length=64)
+    barcode: str | None = Field(default=None, max_length=64)
+    unit: str = Field(default="unit", min_length=1, max_length=32)
+    description: str | None = Field(default=None, max_length=1000)
+    image_url: str | None = Field(default=None, max_length=512)
+    low_stock_threshold: Decimal = Field(default=Decimal("5"), ge=0)
+    # Optional initial batch created atomically
+    initial_batch_number: str | None = Field(default=None, max_length=80)
+    initial_expiry_date: date | None = None
+    initial_manufacturing_date: date | None = None
+    initial_quantity: Decimal | None = Field(default=None, gt=0)
+    initial_purchase_price: Decimal | None = Field(default=None, ge=0)
+    initial_selling_price: Decimal | None = Field(default=None, gt=0)
+
+
+class InventoryUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    brand: str | None = Field(default=None, max_length=120)
+    category_id: str | None = None
+    category_name: str | None = None
+    sku: str | None = Field(default=None, max_length=64)
+    barcode: str | None = Field(default=None, max_length=64)
+    unit: str | None = Field(default=None, min_length=1, max_length=32)
+    description: str | None = Field(default=None, max_length=1000)
+    image_url: str | None = Field(default=None, max_length=512)
+    low_stock_threshold: Decimal | None = Field(default=None, ge=0)
+
+
+class InventoryResponse(ORMModel):
+    id: str
+    name: str
+    brand: str | None = None
+    category_id: str | None = None
+    category: CategoryResponse | None = None
+    sku: str | None = None
+    barcode: str | None = None
+    unit: str
+    description: str | None = None
+    image_url: str | None = None
+    low_stock_threshold: Decimal
+    total_quantity: Decimal
+    batch_count: int
+    earliest_expiry_date: date | None = None
+    batches: list[InventoryBatchResponse] = []
+    created_at: datetime
+    updated_at: datetime
+
+
+class InventoryActivityResponse(ORMModel):
+    id: str
+    inventory_id: str
+    inventory_name: str | None = None
+    batch_id: str | None = None
+    batch_number: str | None = None
+    event_type: BatchEventType
+    quantity_delta: Decimal
+    revenue_impact: Decimal
+    note: str | None = None
+    created_at: datetime
+
+
+class SellerDashboardResponse(BaseModel):
+    business_name: str
+    verification_status: VerificationStatus
+    total_products: int
+    total_inventory_quantity: Decimal
+    expiring_batches: int
+    expired_stock_batches: int
+    active_listings: int
+    near_expiry_deals: int
+    estimated_inventory_value: Decimal
+    recent_activity: list[InventoryActivityResponse]
+
+
+class SellerExpiryBucketsResponse(BaseModel):
+    expired: list[InventoryBatchResponse]
+    expiring_today: list[InventoryBatchResponse]
+    within_3_days: list[InventoryBatchResponse]
+    within_7_days: list[InventoryBatchResponse]
+    within_30_days: list[InventoryBatchResponse]
+
+
+class SellerMonthlySalePoint(BaseModel):
+    month: str
+    sales_revenue: Decimal
+    units_sold: Decimal
+    wastage_value: Decimal
+
+
+class SellerCategoryValuePoint(BaseModel):
+    category: str
+    quantity: Decimal
+    value: Decimal
+
+
+class SellerAnalyticsResponse(BaseModel):
+    inventory_valuation: Decimal
+    monthly_sales_total: Decimal
+    products_sold: Decimal
+    expired_inventory_units: Decimal
+    estimated_wastage: Decimal
+    active_deals_count: int
+    total_discount_savings_offered: Decimal
+    monthly_sales: list[SellerMonthlySalePoint]
+    category_inventory: list[SellerCategoryValuePoint]
+
+
+class DealCreateRequest(BaseModel):
+    batch_id: str
+    title: str | None = Field(default=None, max_length=160)
+    description: str | None = Field(default=None, max_length=1000)
+    discount_percentage: Decimal = Field(gt=0, lt=100)
+    available_quantity: Decimal = Field(gt=0)
+    valid_from: datetime | None = None
+    valid_until: datetime
+    fulfillment_type: FulfillmentType = FulfillmentType.PICKUP
+
+
+class DealUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=1000)
+    discount_percentage: Decimal | None = Field(default=None, gt=0, lt=100)
+    available_quantity: Decimal | None = Field(default=None, ge=0)
+    valid_until: datetime | None = None
+    fulfillment_type: FulfillmentType | None = None
+    status: DealStatus | None = None
+
+
+class SellerSummaryResponse(BaseModel):
+    user_id: str
+    business_name: str
+    business_category: str
+    business_address: str
+    logo_url: str | None = None
+    verification_status: VerificationStatus
+    latitude: float | None = None
+    longitude: float | None = None
+    phone: str | None = None
+
+
+class DealResponse(ORMModel):
+    id: str
+    seller_user_id: str
+    seller_name: str
+    seller_address: str
+    seller_category: str
+    seller_verified: bool
+    inventory_id: str
+    batch_id: str
+    batch_number: str
+    category_id: str | None = None
+    category_name: str | None = None
+    title: str
+    description: str | None = None
+    image_url: str | None = None
+    original_price: Decimal
+    discount_percentage: Decimal
+    discounted_price: Decimal
+    available_quantity: Decimal
+    expiry_date: date
+    days_until_expiry: int
+    valid_from: datetime
+    valid_until: datetime
+    fulfillment_type: FulfillmentType
+    status: DealStatus
+    deactivation_reason: str | None = None
+    distance_km: float | None = None
+    is_favorite: bool = False
+    created_at: datetime
+
+
+class OrderCreateRequest(BaseModel):
+    deal_id: str
+    quantity: Decimal = Field(gt=0)
+    fulfillment_type: FulfillmentType = FulfillmentType.PICKUP
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class OrderStatusUpdateRequest(BaseModel):
+    status: OrderStatus
+
+
+class OrderResponse(ORMModel):
+    id: str
+    consumer_user_id: str
+    consumer_name: str | None = None
+    seller_user_id: str
+    seller_name: str | None = None
+    deal_id: str | None = None
+    batch_id: str | None = None
+    item_name: str
+    quantity: Decimal
+    unit_price: Decimal
+    total_price: Decimal
+    fulfillment_type: FulfillmentType
+    notes: str | None = None
+    status: OrderStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReportCreateRequest(BaseModel):
+    deal_id: str
+    reason: str = Field(min_length=3, max_length=120)
+    details: str | None = Field(default=None, max_length=1000)

@@ -1,0 +1,84 @@
+package com.expiryx.data.repository
+
+import com.expiryx.core.NetworkResult
+import com.expiryx.core.safeApiCall
+import com.expiryx.data.local.CachedInventory
+import com.expiryx.data.local.ExpiryXDao
+import com.expiryx.data.remote.ExpiryXApi
+import com.expiryx.data.remote.dto.*
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class SellerRepository @Inject constructor(
+    private val api: ExpiryXApi,
+    private val dao: ExpiryXDao
+) {
+    fun observeCachedInventory(): Flow<List<CachedInventory>> = dao.observeInventory()
+
+    suspend fun getDashboard(): NetworkResult<SellerDashboardDto> =
+        safeApiCall { api.getSellerDashboard() }
+
+    suspend fun getInventory(search: String? = null): NetworkResult<List<InventoryDto>> {
+        return when (val res = safeApiCall { api.getSellerInventory(search = search) }) {
+            is NetworkResult.Success -> {
+                if (search.isNullOrBlank()) {
+                    dao.clearInventory()
+                    dao.insertInventory(
+                        res.data.items.map {
+                            CachedInventory(
+                                id = it.id,
+                                name = it.name,
+                                brand = it.brand,
+                                categoryName = it.category?.name,
+                                unit = it.unit,
+                                totalQuantity = it.totalQuantity,
+                                batchCount = it.batchCount,
+                                earliestExpiryDate = it.earliestExpiryDate
+                            )
+                        }
+                    )
+                }
+                NetworkResult.Success(res.data.items)
+            }
+            is NetworkResult.Error -> res
+        }
+    }
+
+    suspend fun getInventoryDetail(id: String): NetworkResult<InventoryDto> =
+        safeApiCall { api.getInventoryDetail(id) }
+
+    suspend fun createInventory(req: InventoryCreateRequest): NetworkResult<InventoryDto> =
+        safeApiCall { api.createInventory(req) }
+
+    suspend fun deleteInventory(id: String): NetworkResult<MessageResponse> =
+        safeApiCall { api.deleteInventory(id) }
+
+    suspend fun createBatch(req: BatchCreateRequest): NetworkResult<InventoryBatchDto> =
+        safeApiCall { api.createBatch(req) }
+
+    suspend fun applyBatchAction(batchId: String, action: String, qty: String, note: String? = null): NetworkResult<InventoryBatchDto> =
+        safeApiCall { api.applyBatchAction(batchId, BatchActionRequest(action, qty, note)) }
+
+    suspend fun getExpiryBuckets(): NetworkResult<SellerExpiryBucketsDto> =
+        safeApiCall { api.getSellerExpiryBuckets() }
+
+    suspend fun getDeals(): NetworkResult<List<DealDto>> =
+        safeApiCall { api.getSellerDeals() }
+
+    suspend fun createDeal(req: DealCreateRequest): NetworkResult<DealDto> =
+        safeApiCall { api.createDeal(req) }
+
+    suspend fun updateDealStatus(id: String, status: String): NetworkResult<DealDto> =
+        safeApiCall { api.updateDeal(id, DealUpdateRequest(status = status)) }
+
+    suspend fun getOrders(): NetworkResult<List<OrderDto>> =
+        safeApiCall { api.getSellerOrders() }
+
+    suspend fun updateOrderStatus(orderId: String, status: String): NetworkResult<OrderDto> =
+        safeApiCall { api.updateOrderStatus(orderId, OrderStatusUpdateRequest(status)) }
+
+    suspend fun getAnalytics(): NetworkResult<SellerAnalyticsDto> =
+        safeApiCall { api.getSellerAnalytics() }
+}

@@ -1,0 +1,209 @@
+package com.expiryx.ui.auth
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.expiryx.core.NetworkResult
+import com.expiryx.core.Validators
+import com.expiryx.data.remote.dto.RegisterRequest
+import com.expiryx.data.repository.AuthRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class AuthUiState(
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val infoMessage: String? = null,
+    val devOtpHint: String? = null,
+    val pendingVerificationEmail: String? = null,
+    val authenticatedRole: String? = null,
+    val resetCompleted: Boolean = false,
+    val verificationCompleted: Boolean = false
+)
+
+@HiltViewModel
+class AuthViewModel @Inject constructor(
+    private val authRepository: AuthRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(AuthUiState())
+    val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
+
+    fun clearMessages() {
+        _uiState.value = _uiState.value.copy(error = null, infoMessage = null)
+    }
+
+    fun login(email: String, password: String) {
+        if (!Validators.isValidEmail(email)) {
+            _uiState.value = _uiState.value.copy(error = "Enter a valid email address")
+            return
+        }
+        if (password.isBlank()) {
+            _uiState.value = _uiState.value.copy(error = "Password is required")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(isLoading = true)
+            when (val res = authRepository.login(email, password)) {
+                is NetworkResult.Success -> _uiState.value = AuthUiState(authenticatedRole = res.data.role)
+                is NetworkResult.Error -> _uiState.value = AuthUiState(error = res.message)
+            }
+        }
+    }
+
+    fun registerConsumer(
+        fullName: String,
+        email: String,
+        phone: String,
+        password: String,
+        confirmPassword: String
+    ) {
+        if (fullName.trim().length < 2) {
+            _uiState.value = _uiState.value.copy(error = "Full name is required")
+            return
+        }
+        if (!Validators.isValidEmail(email)) {
+            _uiState.value = _uiState.value.copy(error = "Enter a valid email address")
+            return
+        }
+        if (!Validators.isValidPassword(password)) {
+            _uiState.value = _uiState.value.copy(error = "Password must be at least 8 characters")
+            return
+        }
+        if (password != confirmPassword) {
+            _uiState.value = _uiState.value.copy(error = "Passwords do not match")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(isLoading = true)
+            val req = RegisterRequest(
+                role = "consumer",
+                email = email.trim(),
+                password = password,
+                confirmPassword = confirmPassword,
+                phone = phone.trim().ifBlank { null },
+                fullName = fullName.trim()
+            )
+            when (val res = authRepository.register(req)) {
+                is NetworkResult.Success -> _uiState.value = AuthUiState(
+                    pendingVerificationEmail = res.data.user.email,
+                    devOtpHint = res.data.devVerificationOtp,
+                    authenticatedRole = res.data.user.role
+                )
+                is NetworkResult.Error -> _uiState.value = AuthUiState(error = res.message)
+            }
+        }
+    }
+
+    fun registerSeller(
+        businessName: String,
+        ownerName: String,
+        email: String,
+        phone: String,
+        category: String,
+        address: String,
+        password: String,
+        confirmPassword: String
+    ) {
+        if (businessName.isBlank() || ownerName.isBlank() || phone.isBlank() || address.isBlank()) {
+            _uiState.value = _uiState.value.copy(error = "All business fields are required")
+            return
+        }
+        if (!Validators.isValidEmail(email)) {
+            _uiState.value = _uiState.value.copy(error = "Enter a valid business email")
+            return
+        }
+        if (!Validators.isValidPassword(password)) {
+            _uiState.value = _uiState.value.copy(error = "Password must be at least 8 characters")
+            return
+        }
+        if (password != confirmPassword) {
+            _uiState.value = _uiState.value.copy(error = "Passwords do not match")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(isLoading = true)
+            val req = RegisterRequest(
+                role = "seller",
+                email = email.trim(),
+                password = password,
+                confirmPassword = confirmPassword,
+                phone = phone.trim(),
+                businessName = businessName.trim(),
+                ownerName = ownerName.trim(),
+                businessCategory = category.trim().ifBlank { "Grocery" },
+                businessAddress = address.trim()
+            )
+            when (val res = authRepository.register(req)) {
+                is NetworkResult.Success -> _uiState.value = AuthUiState(
+                    pendingVerificationEmail = res.data.user.email,
+                    devOtpHint = res.data.devVerificationOtp,
+                    authenticatedRole = res.data.user.role
+                )
+                is NetworkResult.Error -> _uiState.value = AuthUiState(error = res.message)
+            }
+        }
+    }
+
+    fun verifyEmail(email: String, otp: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = authRepository.verifyEmail(email.trim(), otp.trim())) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    verificationCompleted = true,
+                    authenticatedRole = res.data.role
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
+            }
+        }
+    }
+
+    fun requestPasswordReset(email: String) {
+        if (!Validators.isValidEmail(email)) {
+            _uiState.value = _uiState.value.copy(error = "Enter a valid email address")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = authRepository.forgotPassword(email.trim())) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    infoMessage = res.data.message,
+                    devOtpHint = res.data.devOtp
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
+            }
+        }
+    }
+
+    fun resetPassword(email: String, otp: String, newPassword: String) {
+        if (!Validators.isValidPassword(newPassword)) {
+            _uiState.value = _uiState.value.copy(error = "New password must be at least 8 characters")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = authRepository.resetPassword(email.trim(), otp.trim(), newPassword)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    infoMessage = res.data.message,
+                    resetCompleted = true
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
+            }
+        }
+    }
+}

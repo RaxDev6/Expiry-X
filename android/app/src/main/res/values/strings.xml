@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">ExpiryX</string>
+    <string name="notification_channel_expiry">Expiry Alerts</string>
+    <string name="notification_channel_expiry_desc">Reminders for upcoming and expired products and batches</string>
+</resources>

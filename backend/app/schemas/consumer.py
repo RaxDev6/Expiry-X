@@ -1,0 +1,117 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, Field
+
+from app.models.enums import ConsumerProductOutcome, ExpiryStatus
+from app.schemas.common import CategoryResponse, ORMModel
+
+
+class ConsumerProductCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    brand: str | None = Field(default=None, max_length=120)
+    category_id: str | None = None
+    category_name: str | None = None
+    purchase_date: date | None = None
+    expiry_date: date
+    quantity: Decimal = Field(default=Decimal("1"), gt=0)
+    unit: str = Field(default="unit", min_length=1, max_length=32)
+    storage_location: str | None = Field(default=None, max_length=100)
+    estimated_value: Decimal | None = Field(default=None, ge=0)
+    image_url: str | None = Field(default=None, max_length=512)
+    barcode: str | None = Field(default=None, max_length=64)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class ConsumerProductUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    brand: str | None = Field(default=None, max_length=120)
+    category_id: str | None = None
+    category_name: str | None = None
+    purchase_date: date | None = None
+    expiry_date: date | None = None
+    quantity: Decimal | None = Field(default=None, gt=0)
+    unit: str | None = Field(default=None, min_length=1, max_length=32)
+    storage_location: str | None = Field(default=None, max_length=100)
+    estimated_value: Decimal | None = Field(default=None, ge=0)
+    image_url: str | None = Field(default=None, max_length=512)
+    barcode: str | None = Field(default=None, max_length=64)
+    notes: str | None = Field(default=None, max_length=1000)
+    outcome: ConsumerProductOutcome | None = None
+
+
+class ConsumerProductResponse(ORMModel):
+    id: str
+    name: str
+    brand: str | None = None
+    category_id: str | None = None
+    category: CategoryResponse | None = None
+    purchase_date: date | None = None
+    expiry_date: date
+    quantity: Decimal
+    unit: str
+    storage_location: str | None = None
+    estimated_value: Decimal | None = None
+    image_url: str | None = None
+    barcode: str | None = None
+    notes: str | None = None
+    outcome: ConsumerProductOutcome
+    outcome_at: datetime | None = None
+    days_until_expiry: int
+    expiry_status: ExpiryStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+class UpcomingReminderItem(BaseModel):
+    product_id: str
+    product_name: str
+    expiry_date: date
+    days_until_expiry: int
+    expiry_status: ExpiryStatus
+    category_name: str | None = None
+
+
+class ConsumerDashboardResponse(BaseModel):
+    greeting_name: str
+    total_tracked: int
+    expiring_soon: int
+    expiring_today: int
+    expired: int
+    consumed_count: int
+    recently_added: list[ConsumerProductResponse]
+    upcoming_reminders: list[UpcomingReminderItem]
+
+
+class MonthlyTrendPoint(BaseModel):
+    month: str
+    expiring_count: int
+    consumed_count: int
+    expired_count: int
+
+
+class CategoryCountPoint(BaseModel):
+    category: str
+    count: int
+    estimated_value: Decimal = Decimal("0")
+
+
+class ConsumerAnalyticsResponse(BaseModel):
+    total_tracked: int
+    consumed_before_expiry: int
+    expired_count: int
+    estimated_wastage: Decimal
+    monthly_trends: list[MonthlyTrendPoint]
+    category_distribution: list[CategoryCountPoint]
+
+
+class BarcodeLookupResponse(BaseModel):
+    found: bool
+    barcode: str
+    name: str | None = None
+    brand: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    default_unit: str | None = None
+    image_url: str | None = None
+    source: str = "internal_catalog"

@@ -1,0 +1,91 @@
+package com.expiryx.data.remote.dto
+
+import com.google.gson.annotations.SerializedName
+
+data class ConsumerProductDto(
+    val id: String,
+    val name: String,
+    val brand: String? = null,
+    @SerializedName("category_id") val categoryId: String? = null,
+    val category: CategoryDto? = null,
+    @SerializedName("purchase_date") val purchaseDate: String? = null,
+    @SerializedName("expiry_date") val expiryDate: String,
+    val quantity: String,
+    val unit: String,
+    @SerializedName("storage_location") val storageLocation: String? = null,
+    @SerializedName("estimated_value") val estimatedValue: String? = null,
+    @SerializedName("image_url") val imageUrl: String? = null,
+    val barcode: String? = null,
+    val notes: String? = null,
+    val outcome: String,
+    @SerializedName("days_until_expiry") val daysUntilExpiry: Int,
+    @SerializedName("expiry_status") val expiryStatus: String
+)
+
+data class ConsumerProductRequest(
+    val name: String,
+    val brand: String? = null,
+    @SerializedName("category_id") val categoryId: String? = null,
+    @SerializedName("category_name") val categoryName: String? = null,
+    @SerializedName("purchase_date") val purchaseDate: String? = null,
+    @SerializedName("expiry_date") val expiryDate: String,
+    val quantity: String = "1",
+    val unit: String = "unit",
+    @SerializedName("storage_location") val storageLocation: String? = null,
+    @SerializedName("estimated_value") val estimatedValue: String? = null,
+    val barcode: String? = null,
+    val notes: String? = null,
+    val outcome: String? = null
+)
+
+data class UpcomingReminderDto(
+    @SerializedName("product_id") val productId: String,
+    @SerializedName("product_name") val productName: String,
+    @SerializedName("expiry_date") val expiryDate: String,
+    @SerializedName("days_until_expiry") val daysUntilExpiry: Int,
+    @SerializedName("expiry_status") val expiryStatus: String,
+    @SerializedName("category_name") val categoryName: String? = null
+)
+
+data class ConsumerDashboardDto(
+    @SerializedName("greeting_name") val greetingName: String,
+    @SerializedName("total_tracked") val totalTracked: Int,
+    @SerializedName("expiring_soon") val expiringSoon: Int,
+    @SerializedName("expiring_today") val expiringToday: Int,
+    val expired: Int,
+    @SerializedName("consumed_count") val consumedCount: Int,
+    @SerializedName("recently_added") val recentlyAdded: List<ConsumerProductDto>,
+    @SerializedName("upcoming_reminders") val upcomingReminders: List<UpcomingReminderDto>
+)
+
+data class MonthlyTrendPointDto(
+    val month: String,
+    @SerializedName("expiring_count") val expiringCount: Int,
+    @SerializedName("consumed_count") val consumedCount: Int,
+    @SerializedName("expired_count") val expiredCount: Int
+)
+
+data class CategoryCountPointDto(
+    val category: String,
+    val count: Int,
+    @SerializedName("estimated_value") val estimatedValue: String
+)
+
+data class ConsumerAnalyticsDto(
+    @SerializedName("total_tracked") val totalTracked: Int,
+    @SerializedName("consumed_before_expiry") val consumedBeforeExpiry: Int,
+    @SerializedName("expired_count") val expiredCount: Int,
+    @SerializedName("estimated_wastage") val estimatedWastage: String,
+    @SerializedName("monthly_trends") val monthlyTrends: List<MonthlyTrendPointDto>,
+    @SerializedName("category_distribution") val categoryDistribution: List<CategoryCountPointDto>
+)
+
+data class BarcodeLookupDto(
+    val found: Boolean,
+    val barcode: String,
+    val name: String? = null,
+    val brand: String? = null,
+    @SerializedName("category_id") val categoryId: String? = null,
+    @SerializedName("category_name") val categoryName: String? = null,
+    @SerializedName("default_unit") val defaultUnit: String? = null
+)
