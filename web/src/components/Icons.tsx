@@ -228,6 +228,33 @@ export function IconDownload(props: IconProps) {
   );
 }
 
+/* Official-inspired minimal Android mark */
+export function IconAndroid({ size = 20, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M5 12a7 7 0 0 1 14 0" />
+      <path d="M8.5 5.8 7 3.5" />
+      <path d="M15.5 5.8 17 3.5" />
+      <circle cx="9.2" cy="9.5" r="0.8" fill="currentColor" stroke="none" />
+      <circle cx="14.8" cy="9.5" r="0.8" fill="currentColor" stroke="none" />
+      <path d="M5 12h14v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5Z" />
+      <path d="M9 19v2" />
+      <path d="M15 19v2" />
+    </svg>
+  );
+}
+
 /* Matches Icons.Outlined.Dashboard */
 export function IconDashboard(props: IconProps) {
   return (

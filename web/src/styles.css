@@ -1792,6 +1792,239 @@ tr:last-child td {
   flex-shrink: 0;
 }
 
+/* ==========================================================================
+   Dynamic Android Download Button (GitHub Releases ARM64 APK)
+   Matches ExpiryX Material 3 design tokens (light & dark themes)
+   ========================================================================== */
+
+.android-dl-compact {
+  width: 100%;
+}
+
+.android-dl-compact-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--shape-md);
+  background-color: var(--md-primary);
+  color: var(--md-on-primary);
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.android-dl-compact-btn:hover {
+  background-color: var(--md-primary-hover);
+}
+
+.android-dl-compact-btn:active {
+  transform: scale(0.99);
+}
+
+.android-dl-compact-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.android-dl-compact-title {
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.android-dl-compact-version {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 400;
+  opacity: 0.9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.android-dl-compact-arrow {
+  flex-shrink: 0;
+  opacity: 0.92;
+}
+
+.android-dl-compact-status,
+.android-dl-compact-message,
+.android-dl-compact-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: var(--shape-md);
+  background-color: var(--md-surface-variant);
+  border: 1px solid var(--md-outline-variant);
+  color: var(--md-on-surface-variant);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.android-dl-compact-error {
+  justify-content: space-between;
+}
+
+.android-dl-compact-error-label {
+  color: var(--md-error);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.android-dl-retry-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--shape-xs);
+  background: transparent;
+  color: var(--md-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.android-dl-retry-link:hover {
+  background-color: var(--md-primary-container-soft);
+}
+
+.android-dl-card {
+  margin-top: var(--space-xl);
+  padding: var(--space-lg);
+  border-radius: var(--shape-lg);
+  background-color: var(--md-surface);
+  border: 1px solid var(--md-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.android-dl-card-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.android-dl-icon-box {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--shape-md);
+  background-color: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.android-dl-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.android-dl-title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--md-on-surface);
+}
+
+.android-dl-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--md-on-surface-variant);
+}
+
+.android-dl-meta-error {
+  color: var(--md-error);
+}
+
+.android-dl-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--shape-xs);
+  background-color: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+.android-dl-size {
+  color: var(--md-on-surface-variant);
+}
+
+.android-dl-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.android-dl-btn {
+  text-decoration: none;
+  width: 100%;
+  justify-content: center;
+}
+
+.android-dl-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  opacity: 0.7;
+  animation: android-dl-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes android-dl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (min-width: 640px) {
+  .android-dl-card {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .android-dl-btn {
+    width: auto;
+  }
+}
+
+@media (min-width: 1024px) {
+  .android-dl-mobile-only {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

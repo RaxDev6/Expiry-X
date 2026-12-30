@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, clearSession, getStoredToken, saveSession } from "./api";
 import { REALTIME_EVENTS, realtimeClient } from "./realtime";
+import { AndroidDownloadButton } from "./components/AndroidDownloadButton";
 import {
   IconAdd,
   IconAnalytics,
@@ -1027,6 +1028,7 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
+          <AndroidDownloadButton variant="compact" />
           <div className="row-between" style={{ padding: "0 4px" }}>
             <span className="sync-indicator">
               <span className={`sync-dot ${wsConnected ? "" : "offline"}`} />
@@ -2811,6 +2813,8 @@ export default function App() {
               </button>
             </section>
           )}
+
+          <AndroidDownloadButton variant="card" className="android-dl-mobile-only" />
         </main>
       </div>
 
