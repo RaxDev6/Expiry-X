@@ -32,6 +32,9 @@ fun SellerDashboardScreen(
     onOpenOrders: () -> Unit,
     onAddInventory: () -> Unit,
     onScanInventory: () -> Unit = {},
+    onOpenBulkImport: () -> Unit = {},
+    onOpenActivity: () -> Unit = {},
+    onOpenInventory: (String) -> Unit = {},
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -87,7 +90,57 @@ fun SellerDashboardScreen(
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
                         MetricTile("Active deals", dash.activeListings.toString(), Modifier.weight(1f))
-                        MetricTile("Inventory value", "$${dash.estimatedInventoryValue}", Modifier.weight(1f))
+                        MetricTile("Low stock", dash.lowStockProducts.toString(), Modifier.weight(1f), accentColor = if (dash.lowStockProducts > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                        MetricTile("Inventory value", "₹${dash.estimatedInventoryValue}", Modifier.weight(1f))
+                        MetricTile("Unread alerts", dash.unreadNotifications.toString(), Modifier.weight(1f), accentColor = if (dash.unreadNotifications > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                    ) {
+                        OutlinedButton(onClick = onScanInventory, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Scan")
+                        }
+                        OutlinedButton(onClick = onOpenBulkImport, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("CSV")
+                        }
+                        OutlinedButton(onClick = onOpenActivity, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Log")
+                        }
+                    }
+                }
+                if (dash.recentlyAdded.isNotEmpty()) {
+                    item {
+                        Text("Recently added inventory", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = Spacing.sm))
+                    }
+                    items(dash.recentlyAdded, key = { "recent_${it.id}" }) { inv ->
+                        ExpiryXCard(onClick = { onOpenInventory(inv.id) }) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(inv.name, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "${inv.batchCount} batch(es) · ${inv.totalQuantity} ${inv.unit}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                inv.earliestExpiryDate?.let {
+                                    Text("Exp $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
                     }
                 }
                 item {
@@ -122,10 +175,12 @@ fun SellerInventoryScreen(
     onAddInventory: () -> Unit,
     onOpenInventory: (String) -> Unit,
     onScanInventory: () -> Unit = {},
+    onOpenBulkImport: () -> Unit = {},
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var search by remember { mutableStateOf("") }
+    var selectedCategoryId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { viewModel.loadInventory() }
 
     Scaffold(
@@ -133,6 +188,9 @@ fun SellerInventoryScreen(
             TopAppBar(
                 title = { Text("Inventory") },
                 actions = {
+                    IconButton(onClick = onOpenBulkImport) {
+                        Icon(Icons.Outlined.UploadFile, contentDescription = "Bulk import")
+                    }
                     IconButton(onClick = onScanInventory) {
                         Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan product")
                     }
@@ -146,13 +204,43 @@ fun SellerInventoryScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Box(Modifier.padding(horizontal = Spacing.screenHorizontal)) {
+            Column(
+                modifier = Modifier.padding(horizontal = Spacing.screenHorizontal),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
                 ExpiryXTextField(
                     search,
-                    { search = it; viewModel.loadInventory(it.ifBlank { null }) },
-                    "Search inventory or SKU",
+                    {
+                        search = it
+                        viewModel.loadInventory(it.ifBlank { null }, selectedCategoryId)
+                    },
+                    "Search inventory, barcode, or SKU",
                     trailingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) }
                 )
+                if (state.categories.isNotEmpty()) {
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        item {
+                            FilterChip(
+                                selected = selectedCategoryId == null,
+                                onClick = {
+                                    selectedCategoryId = null
+                                    viewModel.loadInventory(search.ifBlank { null }, null)
+                                },
+                                label = { Text("All") }
+                            )
+                        }
+                        items(state.categories, key = { it.id }) { cat ->
+                            FilterChip(
+                                selected = selectedCategoryId == cat.id,
+                                onClick = {
+                                    selectedCategoryId = cat.id
+                                    viewModel.loadInventory(search.ifBlank { null }, cat.id)
+                                },
+                                label = { Text(cat.name) }
+                            )
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(Spacing.sm))
             when {
@@ -297,10 +385,31 @@ fun InventoryDetailScreen(
     onAddBatch: (String) -> Unit,
     onCreateDeal: (String) -> Unit,
     onScanBatch: (String) -> Unit = {},
+    onEditInventory: (String) -> Unit = {},
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var confirmDelete by remember { mutableStateOf(false) }
     LaunchedEffect(inventoryId) { viewModel.loadInventoryDetail(inventoryId) }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete inventory item?") },
+            text = { Text("All batches under this item will be permanently removed.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        viewModel.deleteInventory(inventoryId, onBack)
+                    }
+                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -310,11 +419,17 @@ fun InventoryDetailScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
+                    IconButton(onClick = { onEditInventory(inventoryId) }) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "Edit")
+                    }
                     IconButton(onClick = { onScanBatch(inventoryId) }) {
                         Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan batch")
                     }
                     IconButton(onClick = { onAddBatch(inventoryId) }) {
                         Icon(Icons.Outlined.Add, contentDescription = "Add batch")
+                    }
+                    IconButton(onClick = { confirmDelete = true }) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete")
                     }
                 }
             )
@@ -521,35 +636,70 @@ fun SellerDealsScreen(
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var statusFilter by remember { mutableStateOf("all") }
     LaunchedEffect(Unit) { viewModel.loadDeals() }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("My Deals") }) }) { padding ->
-        if (state.deals.isEmpty()) {
-            EmptyStateView(
-                "No discounted deals yet",
-                "Open any non-expired batch in Inventory or Expiry to launch a near-expiry discount.",
-                modifier = Modifier.padding(padding)
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(Spacing.screenHorizontal),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md)
-            ) {
-                items(state.deals, key = { it.id }) { deal ->
-                    ExpiryXCard {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(deal.title, style = MaterialTheme.typography.titleMedium)
-                            ExpiryStatusBadge(deal.status)
+    val filtered = remember(state.deals, statusFilter) {
+        if (statusFilter == "all") state.deals else state.deals.filter { it.status == statusFilter }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("My Deals") },
+                actions = {
+                    if (state.deals.any { it.status == "expired" || it.status == "sold_out" }) {
+                        TextButton(onClick = { viewModel.cleanupExpiredDeals() }) {
+                            Text("Remove expired")
                         }
-                        DetailRow("Batch", deal.batchNumber)
-                        DetailRow("Price", "$${deal.originalPrice} → $${deal.discountedPrice} (${deal.discountPercentage}% off)")
-                        DetailRow("Available", deal.availableQuantity)
-                        DetailRow("Expires", deal.expiryDate)
-                        if (deal.status == "active" || deal.status == "inactive") {
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = PaddingValues(horizontal = Spacing.screenHorizontal, vertical = Spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
+                items(listOf("all" to "All", "active" to "Active", "inactive" to "Inactive", "expired" to "Expired")) { (key, label) ->
+                    FilterChip(
+                        selected = statusFilter == key,
+                        onClick = { statusFilter = key },
+                        label = { Text(label) }
+                    )
+                }
+            }
+            if (filtered.isEmpty()) {
+                EmptyStateView(
+                    "No discounted deals yet",
+                    "Open any non-expired batch in Inventory or Expiry to launch a near-expiry discount."
+                )
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(Spacing.screenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.md)
+                ) {
+                    items(filtered, key = { it.id }) { deal ->
+                        ExpiryXCard {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(deal.title, style = MaterialTheme.typography.titleMedium)
+                                ExpiryStatusBadge(deal.status)
+                            }
+                            DetailRow("Batch", deal.batchNumber)
+                            DetailRow("Price", "₹${deal.originalPrice} → ₹${deal.discountedPrice} (${deal.discountPercentage}% off)")
+                            DetailRow("Available", deal.availableQuantity)
+                            DetailRow("Expires", deal.expiryDate)
                             Spacer(Modifier.height(Spacing.sm))
-                            OutlinedButton(onClick = { viewModel.toggleDealActive(deal) }) {
-                                Text(if (deal.status == "active") "Deactivate" else "Reactivate")
+                            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                                if (deal.status == "active" || deal.status == "inactive") {
+                                    OutlinedButton(onClick = { viewModel.toggleDealActive(deal) }) {
+                                        Text(if (deal.status == "active") "Disable" else "Enable")
+                                    }
+                                }
+                                TextButton(onClick = { viewModel.deleteDeal(deal.id) }) {
+                                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }

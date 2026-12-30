@@ -1,6 +1,9 @@
 """Seller dashboard, batch-based inventory, expiry buckets, deals, and analytics service."""
 from collections import defaultdict
-from decimal import Decimal
+import csv
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+import io
 import math
 
 from sqlalchemy import func, or_, select
@@ -16,11 +19,15 @@ from app.models.enums import (
     VerificationStatus,
 )
 from app.models.seller import Deal, Inventory, InventoryActivityLog, InventoryBatch
-from app.models.system import AppConfig
-from app.models.user import User
+from app.models.system import AppConfig, Notification
+from app.models.user import SellerProfile, User
 from app.schemas.common import CategoryResponse, PaginatedResponse
 from app.schemas.seller import (
     BatchActionRequest,
+    BulkInventoryRequest,
+    BulkInventoryResponse,
+    BulkInventoryRowError,
+    DealCleanupResponse,
     DealCreateRequest,
     DealResponse,
     DealUpdateRequest,
@@ -37,12 +44,14 @@ from app.schemas.seller import (
     SellerDashboardResponse,
     SellerExpiryBucketsResponse,
     SellerMonthlySalePoint,
+    SellerSummaryResponse,
 )
 from app.utils.expiry import (
     calculate_discounted_price,
     compute_expiry_status,
     days_until_expiry,
 )
+from app.utils.geo import haversine_km
 from app.utils.time import ensure_utc, local_today, utc_now
 
 
@@ -184,6 +193,28 @@ def get_dashboard(db: Session, user: User) -> SellerDashboardResponse:
 
     active_deals = [d for d in deals if d.status == DealStatus.ACTIVE and d.expiry_date >= today]
 
+    low_stock_products = 0
+    for inv in inventories:
+        active_inv_batches = [
+            b for b in inv.batches
+            if b.stock_status != StockStatus.REMOVED and b.expiry_date >= today and b.quantity > 0
+        ]
+        inv_qty = sum((b.quantity for b in active_inv_batches), Decimal("0"))
+        if active_inv_batches and inv_qty <= inv.low_stock_threshold:
+            low_stock_products += 1
+
+    unread_notifs = (
+        db.scalar(
+            select(func.count(Notification.id)).where(
+                Notification.user_id == user.id,
+                Notification.is_read.is_(False),
+            )
+        )
+        or 0
+    )
+
+    recent_inventories = sorted(inventories, key=lambda i: i.created_at, reverse=True)[:5]
+
     inv_names = {i.id: i.name for i in inventories}
     batch_nums = {b.id: b.batch_number for b in batches}
     recent_activity = [
@@ -210,9 +241,12 @@ def get_dashboard(db: Session, user: User) -> SellerDashboardResponse:
         total_inventory_quantity=total_qty,
         expiring_batches=expiring_batches,
         expired_stock_batches=expired_batches,
+        low_stock_products=low_stock_products,
         active_listings=len(active_deals),
         near_expiry_deals=len(active_deals),
         estimated_inventory_value=inventory_value.quantize(Decimal("0.01")),
+        unread_notifications=unread_notifs,
+        recently_added=[_inventory_to_response(i, user.timezone, include_batches=False) for i in recent_inventories],
         recent_activity=recent_activity,
     )
 
@@ -925,3 +959,328 @@ def get_analytics(db: Session, user: User) -> SellerAnalyticsResponse:
             for cat, v in sorted(cat_map.items(), key=lambda kv: kv[1]["val"], reverse=True)
         ],
     )
+
+
+
+def list_activity(
+    db: Session,
+    user: User,
+    *,
+    page: int = 1,
+    page_size: int = 40,
+) -> PaginatedResponse[InventoryActivityResponse]:
+    total = (
+        db.scalar(
+            select(func.count(InventoryActivityLog.id)).where(
+                InventoryActivityLog.seller_user_id == user.id
+            )
+        )
+        or 0
+    )
+    rows = db.scalars(
+        select(InventoryActivityLog)
+        .where(InventoryActivityLog.seller_user_id == user.id)
+        .order_by(InventoryActivityLog.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+
+    inv_ids = {r.inventory_id for r in rows}
+    batch_ids = {r.batch_id for r in rows if r.batch_id}
+    inv_names = (
+        {
+            i.id: i.name
+            for i in db.scalars(select(Inventory).where(Inventory.id.in_(inv_ids))).all()
+        }
+        if inv_ids
+        else {}
+    )
+    batch_nums = (
+        {
+            b.id: b.batch_number
+            for b in db.scalars(select(InventoryBatch).where(InventoryBatch.id.in_(batch_ids))).all()
+        }
+        if batch_ids
+        else {}
+    )
+
+    items = [
+        InventoryActivityResponse(
+            id=r.id,
+            inventory_id=r.inventory_id,
+            inventory_name=inv_names.get(r.inventory_id),
+            batch_id=r.batch_id,
+            batch_number=batch_nums.get(r.batch_id) if r.batch_id else None,
+            event_type=r.event_type,
+            quantity_delta=r.quantity_delta,
+            revenue_impact=r.revenue_impact,
+            note=r.note,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+    total_pages = max(1, math.ceil(total / page_size)) if page_size > 0 else 1
+    return PaginatedResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=total_pages,
+    )
+
+
+def _parse_flexible_date(raw: str | None) -> date | None:
+    if not raw:
+        return None
+    s = raw.strip()
+    if not s:
+        return None
+    # ISO YYYY-MM-DD
+    try:
+        return date.fromisoformat(s[:10])
+    except ValueError:
+        pass
+    # Indian DD/MM/YYYY or DD-MM-YYYY
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y", "%d-%m-%y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_decimal(raw: str | None, default: Decimal | None = None) -> Decimal | None:
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return Decimal(str(raw).strip().replace(",", ""))
+    except (InvalidOperation, ValueError):
+        return default
+
+
+def bulk_create_inventory(
+    db: Session,
+    user: User,
+    payload: BulkInventoryRequest,
+) -> BulkInventoryResponse:
+    created: list[InventoryResponse] = []
+    errors: list[BulkInventoryRowError] = []
+
+    for idx, item in enumerate(payload.items, start=1):
+        try:
+            resp = create_inventory_item(db, user, item)
+            created.append(resp)
+        except AppException as exc:
+            db.rollback()
+            errors.append(
+                BulkInventoryRowError(row=idx, name=item.name, reason=exc.message)
+            )
+        except Exception as exc:
+            db.rollback()
+            errors.append(
+                BulkInventoryRowError(row=idx, name=item.name, reason=str(exc))
+            )
+
+    return BulkInventoryResponse(
+        created_count=len(created),
+        skipped_count=len(errors),
+        errors=errors,
+        created_items=created,
+    )
+
+
+def import_inventory_csv(
+    db: Session,
+    user: User,
+    csv_bytes: bytes,
+) -> BulkInventoryResponse:
+    if not csv_bytes:
+        raise AppException("CSV file is empty", status_code=400)
+    try:
+        text = csv_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            text = csv_bytes.decode("latin-1")
+        except Exception as exc:
+            raise AppException(f"Unable to decode CSV file: {exc}", status_code=400)
+
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise AppException("CSV file is missing a header row", status_code=400)
+
+    created: list[InventoryResponse] = []
+    errors: list[BulkInventoryRowError] = []
+
+    for row_num, raw_row in enumerate(reader, start=2):
+        row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw_row.items()}
+        name = row.get("name") or row.get("product_name") or ""
+        if not name:
+            errors.append(BulkInventoryRowError(row=row_num, name=None, reason="Missing product name"))
+            continue
+
+        raw_exp = row.get("expiry_date") or row.get("expiry") or row.get("exp") or ""
+        exp_date = _parse_flexible_date(raw_exp)
+        if raw_exp and exp_date is None:
+            errors.append(
+                BulkInventoryRowError(row=row_num, name=name, reason=f"Invalid expiry date '{raw_exp}'")
+            )
+            continue
+
+        raw_mfg = row.get("manufacturing_date") or row.get("mfg_date") or row.get("mfg") or ""
+        mfg_date = _parse_flexible_date(raw_mfg)
+        if raw_mfg and mfg_date is None:
+            errors.append(
+                BulkInventoryRowError(row=row_num, name=name, reason=f"Invalid manufacturing date '{raw_mfg}'")
+            )
+            continue
+
+        if mfg_date and exp_date and exp_date < mfg_date:
+            errors.append(
+                BulkInventoryRowError(
+                    row=row_num,
+                    name=name,
+                    reason=f"Expiry ({exp_date}) precedes manufacturing date ({mfg_date})",
+                )
+            )
+            continue
+
+        qty = _parse_decimal(row.get("quantity") or row.get("qty"), Decimal("1"))
+        if qty is None or qty <= 0:
+            errors.append(BulkInventoryRowError(row=row_num, name=name, reason="Quantity must be > 0"))
+            continue
+
+        purchase_price = _parse_decimal(row.get("purchase_price") or row.get("cost_price"), Decimal("0"))
+        selling_price = _parse_decimal(
+            row.get("selling_price") or row.get("mrp") or row.get("price"),
+            Decimal("0.01"),
+        )
+        if purchase_price is None or purchase_price < 0:
+            errors.append(BulkInventoryRowError(row=row_num, name=name, reason="Invalid purchase_price"))
+            continue
+        if selling_price is None or selling_price <= 0:
+            errors.append(BulkInventoryRowError(row=row_num, name=name, reason="Invalid selling_price/mrp"))
+            continue
+
+        batch_no = row.get("batch_number") or row.get("batch") or (
+            f"CSV-{exp_date.strftime('%y%m%d')}-{row_num}" if exp_date else None
+        )
+        req = InventoryCreateRequest(
+            name=name[:160],
+            brand=row.get("brand") or None,
+            category_name=row.get("category") or row.get("category_name") or "Food",
+            sku=row.get("sku") or None,
+            barcode=row.get("barcode") or None,
+            unit=(row.get("unit") or "unit")[:32],
+            description=row.get("description") or None,
+            initial_batch_number=batch_no if exp_date else None,
+            initial_expiry_date=exp_date,
+            initial_manufacturing_date=mfg_date,
+            initial_quantity=qty if exp_date else None,
+            initial_purchase_price=purchase_price if exp_date else None,
+            initial_selling_price=selling_price if exp_date else None,
+            allow_duplicate_barcode=False,
+        )
+        try:
+            resp = create_inventory_item(db, user, req)
+            created.append(resp)
+        except AppException as exc:
+            db.rollback()
+            errors.append(BulkInventoryRowError(row=row_num, name=name, reason=exc.message))
+        except Exception as exc:
+            db.rollback()
+            errors.append(BulkInventoryRowError(row=row_num, name=name, reason=str(exc)))
+
+    return BulkInventoryResponse(
+        created_count=len(created),
+        skipped_count=len(errors),
+        errors=errors,
+        created_items=created,
+    )
+
+
+def delete_deal(db: Session, user: User, deal_id: str) -> None:
+    deal = db.scalar(select(Deal).where(Deal.id == deal_id, Deal.seller_user_id == user.id))
+    if deal is None:
+        raise NotFoundException("Deal not found")
+    db.delete(deal)
+    db.commit()
+
+
+def cleanup_expired_deals(db: Session, user: User) -> DealCleanupResponse:
+    today = local_today(user.timezone)
+    deals = db.scalars(select(Deal).where(Deal.seller_user_id == user.id)).all()
+    removed = 0
+    for d in deals:
+        if d.status in (DealStatus.EXPIRED, DealStatus.SOLD_OUT) or d.expiry_date < today:
+            db.delete(d)
+            removed += 1
+    db.commit()
+    return DealCleanupResponse(
+        removed_count=removed,
+        message=f"Removed {removed} expired or sold-out offer(s)",
+    )
+
+
+def list_participating_shops(
+    db: Session,
+    *,
+    search: str | None = None,
+    category: str | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+) -> list[SellerSummaryResponse]:
+    today = local_today("UTC")
+    query = select(SellerProfile).join(User, SellerProfile.user_id == User.id)
+    if category:
+        query = query.where(func.lower(SellerProfile.business_category) == category.strip().lower())
+    if search:
+        pattern = f"%{search.strip()}%"
+        query = query.where(
+            or_(
+                SellerProfile.business_name.ilike(pattern),
+                SellerProfile.business_address.ilike(pattern),
+                SellerProfile.business_category.ilike(pattern),
+            )
+        )
+    profiles = db.scalars(query).all()
+    if not profiles:
+        return []
+
+    seller_ids = [p.user_id for p in profiles]
+    active_counts_rows = db.execute(
+        select(Deal.seller_user_id, func.count(Deal.id))
+        .where(
+            Deal.seller_user_id.in_(seller_ids),
+            Deal.status == DealStatus.ACTIVE,
+            Deal.expiry_date >= today,
+        )
+        .group_by(Deal.seller_user_id)
+    ).all()
+    active_counts = {sid: int(cnt) for sid, cnt in active_counts_rows}
+
+    summaries: list[SellerSummaryResponse] = []
+    for sp in profiles:
+        dist = None
+        if lat is not None and lon is not None and sp.latitude is not None and sp.longitude is not None:
+            dist = round(haversine_km(lat, lon, sp.latitude, sp.longitude), 2)
+        summaries.append(
+            SellerSummaryResponse(
+                user_id=sp.user_id,
+                business_name=sp.business_name,
+                business_category=sp.business_category,
+                business_address=sp.business_address,
+                logo_url=sp.logo_url,
+                verification_status=sp.verification_status,
+                latitude=sp.latitude,
+                longitude=sp.longitude,
+                phone=sp.user.phone if sp.user else None,
+                active_deals_count=active_counts.get(sp.user_id, 0),
+                distance_km=dist,
+            )
+        )
+
+    if lat is not None and lon is not None:
+        summaries.sort(key=lambda s: (s.distance_km is None, s.distance_km or 999999.0))
+    else:
+        summaries.sort(key=lambda s: (-s.active_deals_count, s.business_name.lower()))
+    return summaries

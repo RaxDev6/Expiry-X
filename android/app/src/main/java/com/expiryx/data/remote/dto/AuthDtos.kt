@@ -13,7 +13,10 @@ data class RegisterRequest(
     @SerializedName("business_name") val businessName: String? = null,
     @SerializedName("owner_name") val ownerName: String? = null,
     @SerializedName("business_category") val businessCategory: String? = null,
-    @SerializedName("business_address") val businessAddress: String? = null
+    @SerializedName("business_address") val businessAddress: String? = null,
+    @SerializedName("logo_url") val logoUrl: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null
 )
 
 data class LoginRequest(val email: String, val password: String)
@@ -51,7 +54,10 @@ data class ProfileUpdateRequest(
     @SerializedName("business_name") val businessName: String? = null,
     @SerializedName("owner_name") val ownerName: String? = null,
     @SerializedName("business_category") val businessCategory: String? = null,
-    @SerializedName("business_address") val businessAddress: String? = null
+    @SerializedName("business_address") val businessAddress: String? = null,
+    @SerializedName("logo_url") val logoUrl: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null
 )
 
 data class ConsumerProfileDto(
@@ -66,6 +72,7 @@ data class SellerProfileDto(
     @SerializedName("owner_name") val ownerName: String,
     @SerializedName("business_category") val businessCategory: String,
     @SerializedName("business_address") val businessAddress: String,
+    @SerializedName("logo_url") val logoUrl: String? = null,
     @SerializedName("verification_status") val verificationStatus: String,
     val latitude: Double? = null,
     val longitude: Double? = null

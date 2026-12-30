@@ -89,10 +89,50 @@ data class SellerDashboardDto(
     @SerializedName("total_inventory_quantity") val totalInventoryQuantity: String,
     @SerializedName("expiring_batches") val expiringBatches: Int,
     @SerializedName("expired_stock_batches") val expiredStockBatches: Int,
+    @SerializedName("low_stock_products") val lowStockProducts: Int = 0,
     @SerializedName("active_listings") val activeListings: Int,
     @SerializedName("near_expiry_deals") val nearExpiryDeals: Int,
     @SerializedName("estimated_inventory_value") val estimatedInventoryValue: String,
+    @SerializedName("unread_notifications") val unreadNotifications: Int = 0,
+    @SerializedName("recently_added") val recentlyAdded: List<InventoryDto> = emptyList(),
     @SerializedName("recent_activity") val recentActivity: List<InventoryActivityDto>
+)
+
+data class InventoryUpdateRequest(
+    val name: String? = null,
+    val brand: String? = null,
+    @SerializedName("category_name") val categoryName: String? = null,
+    val sku: String? = null,
+    val barcode: String? = null,
+    val unit: String? = null,
+    val description: String? = null,
+    @SerializedName("low_stock_threshold") val lowStockThreshold: String? = null
+)
+
+data class BulkInventoryRowErrorDto(
+    val row: Int,
+    val name: String? = null,
+    val reason: String
+)
+
+data class BulkInventoryRequest(
+    val items: List<InventoryCreateRequest>
+)
+
+data class BulkInventoryResponseDto(
+    @SerializedName("created_count") val createdCount: Int,
+    @SerializedName("skipped_count") val skippedCount: Int,
+    val errors: List<BulkInventoryRowErrorDto> = emptyList(),
+    @SerializedName("created_items") val createdItems: List<InventoryDto> = emptyList()
+)
+
+data class DealCleanupResponseDto(
+    @SerializedName("removed_count") val removedCount: Int,
+    val message: String
+)
+
+data class UploadResponseDto(
+    val url: String
 )
 
 data class SellerExpiryBucketsDto(

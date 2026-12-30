@@ -136,10 +136,35 @@ class SellerDashboardResponse(BaseModel):
     total_inventory_quantity: Decimal
     expiring_batches: int
     expired_stock_batches: int
+    low_stock_products: int = 0
     active_listings: int
     near_expiry_deals: int
     estimated_inventory_value: Decimal
+    unread_notifications: int = 0
+    recently_added: list[InventoryResponse] = []
     recent_activity: list[InventoryActivityResponse]
+
+
+class BulkInventoryRowError(BaseModel):
+    row: int
+    name: str | None = None
+    reason: str
+
+
+class BulkInventoryRequest(BaseModel):
+    items: list[InventoryCreateRequest] = Field(min_length=1, max_length=250)
+
+
+class BulkInventoryResponse(BaseModel):
+    created_count: int
+    skipped_count: int
+    errors: list[BulkInventoryRowError] = []
+    created_items: list[InventoryResponse] = []
+
+
+class DealCleanupResponse(BaseModel):
+    removed_count: int
+    message: str
 
 
 class SellerExpiryBucketsResponse(BaseModel):
@@ -206,6 +231,8 @@ class SellerSummaryResponse(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     phone: str | None = None
+    active_deals_count: int = 0
+    distance_km: float | None = None
 
 
 class DealResponse(ORMModel):

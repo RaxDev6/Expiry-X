@@ -73,11 +73,14 @@ object Routes {
 
     // Seller detail routes
     const val SELLER_ADD_INVENTORY = "seller/add_inventory"
+    const val SELLER_EDIT_INVENTORY = "seller/edit_inventory/{id}"
     const val SELLER_INVENTORY_DETAIL = "seller/inventory/{id}"
     const val SELLER_ADD_BATCH = "seller/add_batch/{inventoryId}"
     const val SELLER_CREATE_DEAL = "seller/create_deal/{batchId}"
     const val SELLER_ANALYTICS = "seller/analytics"
     const val SELLER_ORDERS = "seller/orders"
+    const val SELLER_BULK_IMPORT = "seller/bulk_import"
+    const val SELLER_ACTIVITY = "seller/activity"
 
     // Shared full-screen scanner & confirmation
     const val SCANNER = "scanner/{targetMode}?inventoryId={inventoryId}"
@@ -479,14 +482,18 @@ private fun ExpiryXNavGraph(
                 onOpenAnalytics = { navController.navigate(Routes.SELLER_ANALYTICS) },
                 onOpenOrders = { navController.navigate(Routes.SELLER_ORDERS) },
                 onAddInventory = { navController.navigate(Routes.SELLER_ADD_INVENTORY) },
-                onScanInventory = { navController.navigate("scanner/${ScanTargetMode.SELLER_INVENTORY.name}") }
+                onScanInventory = { navController.navigate("scanner/${ScanTargetMode.SELLER_INVENTORY.name}") },
+                onOpenBulkImport = { navController.navigate(Routes.SELLER_BULK_IMPORT) },
+                onOpenActivity = { navController.navigate(Routes.SELLER_ACTIVITY) },
+                onOpenInventory = { id -> navController.navigate("seller/inventory/$id") }
             )
         }
         composable(Routes.SELLER_INVENTORY) {
             SellerInventoryScreen(
                 onAddInventory = { navController.navigate(Routes.SELLER_ADD_INVENTORY) },
                 onOpenInventory = { id -> navController.navigate("seller/inventory/$id") },
-                onScanInventory = { navController.navigate("scanner/${ScanTargetMode.SELLER_INVENTORY.name}") }
+                onScanInventory = { navController.navigate("scanner/${ScanTargetMode.SELLER_INVENTORY.name}") },
+                onOpenBulkImport = { navController.navigate(Routes.SELLER_BULK_IMPORT) }
             )
         }
         composable(Routes.SELLER_ADD_INVENTORY) {
@@ -494,6 +501,13 @@ private fun ExpiryXNavGraph(
                 onBack = { navController.popBackStack() },
                 onScanInventory = { navController.navigate("scanner/${ScanTargetMode.SELLER_INVENTORY.name}") }
             )
+        }
+        composable(
+            route = Routes.SELLER_EDIT_INVENTORY,
+            arguments = listOf(navArgument("id") { type = NavType.StringType })
+        ) { backStack ->
+            val id = backStack.arguments?.getString("id") ?: return@composable
+            EditInventoryScreen(inventoryId = id, onBack = { navController.popBackStack() })
         }
         composable(
             route = Routes.SELLER_INVENTORY_DETAIL,
@@ -505,7 +519,8 @@ private fun ExpiryXNavGraph(
                 onBack = { navController.popBackStack() },
                 onAddBatch = { invId -> navController.navigate("seller/add_batch/$invId") },
                 onCreateDeal = { batchId -> navController.navigate("seller/create_deal/$batchId") },
-                onScanBatch = { invId -> navController.navigate("scanner/${ScanTargetMode.SELLER_BATCH.name}?inventoryId=${Uri.encode(invId)}") }
+                onScanBatch = { invId -> navController.navigate("scanner/${ScanTargetMode.SELLER_BATCH.name}?inventoryId=${Uri.encode(invId)}") },
+                onEditInventory = { editId -> navController.navigate("seller/edit_inventory/$editId") }
             )
         }
         composable(
@@ -518,6 +533,12 @@ private fun ExpiryXNavGraph(
                 onBack = { navController.popBackStack() },
                 onScanBatch = { targetInvId -> navController.navigate("scanner/${ScanTargetMode.SELLER_BATCH.name}?inventoryId=${Uri.encode(targetInvId)}") }
             )
+        }
+        composable(Routes.SELLER_BULK_IMPORT) {
+            BulkImportScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.SELLER_ACTIVITY) {
+            SellerActivityScreen(onBack = { navController.popBackStack() })
         }
         composable(Routes.SELLER_EXPIRY) {
             ExpiryManagementScreen(
@@ -538,7 +559,13 @@ private fun ExpiryXNavGraph(
         composable(Routes.SELLER_ORDERS) {
             SellerOrdersScreen(onBack = { navController.popBackStack() })
         }
-        composable(Routes.SELLER_PROFILE) { ProfileScreen(onLoggedOut = onLogout) }
+        composable(Routes.SELLER_PROFILE) {
+            SellerProfileScreen(
+                onOpenActivity = { navController.navigate(Routes.SELLER_ACTIVITY) },
+                onOpenBulkImport = { navController.navigate(Routes.SELLER_BULK_IMPORT) },
+                onLoggedOut = onLogout
+            )
+        }
 
         // Admin
         composable(Routes.ADMIN_DASHBOARD) {

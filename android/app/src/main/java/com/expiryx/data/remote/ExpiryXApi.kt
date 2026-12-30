@@ -1,6 +1,7 @@
 package com.expiryx.data.remote
 
 import com.expiryx.data.remote.dto.*
+import okhttp3.MultipartBody
 import retrofit2.http.*
 
 interface ExpiryXApi {
@@ -144,6 +145,7 @@ interface ExpiryXApi {
     @GET("seller/inventory")
     suspend fun getSellerInventory(
         @Query("search") search: String? = null,
+        @Query("category_id") categoryId: String? = null,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 50
     ): PaginatedResponse<InventoryDto>
@@ -154,8 +156,34 @@ interface ExpiryXApi {
     @POST("seller/inventory")
     suspend fun createInventory(@Body body: InventoryCreateRequest): InventoryDto
 
+    @PUT("seller/inventory/{id}")
+    suspend fun updateInventory(
+        @Path("id") id: String,
+        @Body body: InventoryUpdateRequest
+    ): InventoryDto
+
     @DELETE("seller/inventory/{id}")
     suspend fun deleteInventory(@Path("id") id: String): MessageResponse
+
+    @POST("seller/inventory/bulk")
+    suspend fun bulkCreateInventory(@Body body: BulkInventoryRequest): BulkInventoryResponseDto
+
+    @Multipart
+    @POST("seller/inventory/import-csv")
+    suspend fun importInventoryCsv(@Part file: MultipartBody.Part): BulkInventoryResponseDto
+
+    @GET("seller/activity")
+    suspend fun getSellerActivity(
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 50
+    ): PaginatedResponse<InventoryActivityDto>
+
+    @Multipart
+    @POST("uploads")
+    suspend fun uploadImage(
+        @Part file: MultipartBody.Part,
+        @Query("category") category: String = "stores"
+    ): UploadResponseDto
 
     @POST("seller/batches")
     suspend fun createBatch(@Body body: BatchCreateRequest): InventoryBatchDto
@@ -177,6 +205,12 @@ interface ExpiryXApi {
 
     @PUT("seller/deals/{id}")
     suspend fun updateDeal(@Path("id") id: String, @Body body: DealUpdateRequest): DealDto
+
+    @DELETE("seller/deals/{id}")
+    suspend fun deleteDeal(@Path("id") id: String): MessageResponse
+
+    @POST("seller/deals/cleanup-expired")
+    suspend fun cleanupExpiredDeals(): DealCleanupResponseDto
 
     @GET("seller/analytics")
     suspend fun getSellerAnalytics(): SellerAnalyticsDto

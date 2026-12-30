@@ -243,6 +243,23 @@ def run_expiry_notification_scan(db: Session) -> dict[str, int]:
             if notif:
                 created_seller += 1
 
+        # Low-stock alert for active non-expired batches
+        threshold = batch.inventory.low_stock_threshold if batch.inventory else 0
+        if remaining >= 0 and batch.quantity > 0 and batch.quantity <= threshold:
+            dedupe_key = f"seller_batch:{batch.id}:low_stock:{today.isoformat()}"
+            notif = create_notification(
+                db,
+                user_id=uid,
+                notification_type=NotificationType.SYSTEM,
+                title=f"Low stock: {inv_name}",
+                body=f"Batch '{batch.batch_number}' has only {batch.quantity} units remaining (threshold: {threshold}).",
+                reference_type="inventory_batch",
+                reference_id=batch.id,
+                dedupe_key=dedupe_key,
+            )
+            if notif:
+                created_seller += 1
+
     # 3. Auto-deactivate invalid/expired/sold-out deals
     active_deals = db.scalars(select(Deal).where(Deal.status == DealStatus.ACTIVE)).all()
     today_utc = local_today("UTC")
@@ -276,6 +293,26 @@ def run_expiry_notification_scan(db: Session) -> dict[str, int]:
                 reference_id=deal.id,
                 dedupe_key=f"deal:{deal.id}:deactivated:{new_status.value}",
             )
+        else:
+            # Offer expiring within 24 hours reminder
+            valid_until_aware = (
+                deal.valid_until.replace(tzinfo=now.tzinfo)
+                if deal.valid_until and deal.valid_until.tzinfo is None
+                else deal.valid_until
+            )
+            if valid_until_aware and valid_until_aware <= now + timedelta(hours=24):
+                notif = create_notification(
+                    db,
+                    user_id=deal.seller_user_id,
+                    notification_type=NotificationType.EXPIRY_REMINDER,
+                    title=f"Offer expiring soon: {deal.title}",
+                    body=f"Your discounted offer '{deal.title}' ends within 24 hours. Extend validity or adjust quantity if needed.",
+                    reference_type="deal",
+                    reference_id=deal.id,
+                    dedupe_key=f"deal:{deal.id}:expiring_24h:{valid_until_aware.date().isoformat()}",
+                )
+                if notif:
+                    created_seller += 1
 
     db.commit()
     return {

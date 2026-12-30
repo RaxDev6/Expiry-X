@@ -8,6 +8,7 @@ from app.core.permissions import get_current_user, get_optional_user, require_se
 from app.models.user import User
 from app.schemas.common import MessageResponse, PaginatedResponse
 from app.schemas.seller import (
+    DealCleanupResponse,
     DealCreateRequest,
     DealResponse,
     DealUpdateRequest,
@@ -76,6 +77,24 @@ def list_seller_deals(
     db: Session = Depends(get_db),
 ) -> list[DealResponse]:
     return seller_service.list_seller_deals(db, user)
+
+
+@router.post("/seller/deals/cleanup-expired", response_model=DealCleanupResponse)
+def cleanup_expired_deals(
+    user: User = Depends(require_seller),
+    db: Session = Depends(get_db),
+) -> DealCleanupResponse:
+    return seller_service.cleanup_expired_deals(db, user)
+
+
+@router.delete("/seller/deals/{deal_id}", response_model=MessageResponse)
+def delete_seller_deal(
+    deal_id: str,
+    user: User = Depends(require_seller),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    seller_service.delete_deal(db, user, deal_id)
+    return MessageResponse(message="Deal removed")
 
 
 @router.post("/seller/deals", response_model=DealResponse, status_code=status.HTTP_201_CREATED)

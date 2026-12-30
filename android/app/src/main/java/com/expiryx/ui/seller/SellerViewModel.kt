@@ -18,10 +18,13 @@ data class SellerUiState(
     val message: String? = null,
     val dashboard: SellerDashboardDto? = null,
     val inventory: List<InventoryDto> = emptyList(),
+    val categories: List<CategoryDto> = emptyList(),
     val selectedInventory: InventoryDto? = null,
     val expiryBuckets: SellerExpiryBucketsDto? = null,
     val deals: List<DealDto> = emptyList(),
     val orders: List<OrderDto> = emptyList(),
+    val activityLog: List<InventoryActivityDto> = emptyList(),
+    val bulkResult: BulkInventoryResponseDto? = null,
     val analytics: SellerAnalyticsDto? = null,
     val actionCompleted: Boolean = false
 )
@@ -48,12 +51,14 @@ class SellerViewModel @Inject constructor(
         }
     }
 
-    fun loadInventory(search: String? = null) {
+    fun loadInventory(search: String? = null, categoryId: String? = null) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            when (val res = sellerRepository.getInventory(search)) {
-                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, inventory = res.data)
-                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            val catsRes = sellerRepository.getCategories()
+            val cats = if (catsRes is NetworkResult.Success) catsRes.data else _uiState.value.categories
+            when (val res = sellerRepository.getInventory(search, categoryId)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, inventory = res.data, categories = cats)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message, categories = cats)
             }
         }
     }
@@ -77,6 +82,68 @@ class SellerViewModel @Inject constructor(
                     selectedInventory = res.data,
                     actionCompleted = true
                 )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun updateInventory(id: String, req: InventoryUpdateRequest) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, actionCompleted = false)
+            when (val res = sellerRepository.updateInventory(id, req)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    selectedInventory = res.data,
+                    actionCompleted = true,
+                    message = "Inventory updated"
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun deleteInventory(id: String, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            when (val res = sellerRepository.deleteInventory(id)) {
+                is NetworkResult.Success -> onDeleted()
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
+            }
+        }
+    }
+
+    fun importCsv(fileName: String, bytes: ByteArray) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, bulkResult = null)
+            when (val res = sellerRepository.importInventoryCsv(fileName, bytes)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    bulkResult = res.data,
+                    message = "Imported ${res.data.createdCount} item(s)"
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun bulkCreateInventory(items: List<InventoryCreateRequest>) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, bulkResult = null)
+            when (val res = sellerRepository.bulkCreateInventory(items)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    bulkResult = res.data,
+                    message = "Created ${res.data.createdCount} item(s)"
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun loadActivity() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = sellerRepository.getActivity()) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, activityLog = res.data)
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
             }
         }
@@ -146,6 +213,27 @@ class SellerViewModel @Inject constructor(
         viewModelScope.launch {
             when (val res = sellerRepository.updateDealStatus(deal.id, next)) {
                 is NetworkResult.Success -> loadDeals()
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
+            }
+        }
+    }
+
+    fun deleteDeal(dealId: String) {
+        viewModelScope.launch {
+            when (val res = sellerRepository.deleteDeal(dealId)) {
+                is NetworkResult.Success -> loadDeals()
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
+            }
+        }
+    }
+
+    fun cleanupExpiredDeals() {
+        viewModelScope.launch {
+            when (val res = sellerRepository.cleanupExpiredDeals()) {
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(message = res.data.message)
+                    loadDeals()
+                }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
             }
         }
