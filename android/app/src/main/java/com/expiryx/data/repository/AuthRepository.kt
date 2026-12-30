@@ -6,6 +6,7 @@ import com.expiryx.core.safeApiCall
 import com.expiryx.data.local.ExpiryXDao
 import com.expiryx.data.remote.ExpiryXApi
 import com.expiryx.data.remote.dto.*
+import com.google.firebase.auth.FirebaseAuth
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -123,9 +124,32 @@ class AuthRepository @Inject constructor(
     suspend fun updateProfile(request: ProfileUpdateRequest): NetworkResult<UserDto> =
         safeApiCall { api.updateProfile(request) }
 
+    suspend fun signInWithFirebase(idToken: String): NetworkResult<UserDto> {
+        return when (val res = safeApiCall { api.firebaseAuth(FirebaseAuthRequest(idToken)) }) {
+            is NetworkResult.Success -> {
+                val data = res.data
+                sessionManager.saveSession(
+                    accessToken = data.accessToken,
+                    refreshToken = data.refreshToken,
+                    userId = data.user.id,
+                    email = data.user.email,
+                    role = data.user.role,
+                    displayName = data.user.displayName,
+                    emailVerified = data.user.emailVerified
+                )
+                NetworkResult.Success(data.user)
+            }
+            is NetworkResult.Error -> res
+        }
+    }
+
     suspend fun logout() {
         val refresh = sessionManager.getRefreshToken()
         safeApiCall { api.logout(LogoutRequest(refresh)) }
+        try {
+            FirebaseAuth.getInstance().signOut()
+        } catch (_: Throwable) {
+        }
         sessionManager.clearSession()
         dao.clearConsumerProducts()
         dao.clearDeals()

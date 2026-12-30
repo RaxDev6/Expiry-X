@@ -21,6 +21,11 @@ data class RegisterRequest(
 
 data class LoginRequest(val email: String, val password: String)
 
+data class FirebaseAuthRequest(
+    @SerializedName("id_token") val idToken: String,
+    val timezone: String = java.util.TimeZone.getDefault().id
+)
+
 data class GoogleAuthRequest(
     @SerializedName("id_token") val idToken: String,
     val timezone: String = java.util.TimeZone.getDefault().id
@@ -85,6 +90,8 @@ data class AdminProfileDto(
 
 data class UserDto(
     val id: String,
+    @SerializedName("firebase_uid") val firebaseUid: String? = null,
+    @SerializedName("auth_provider") val authProvider: String = "password",
     val email: String,
     val phone: String? = null,
     val role: String,

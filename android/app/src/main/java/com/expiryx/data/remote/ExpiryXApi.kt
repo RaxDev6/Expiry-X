@@ -15,6 +15,9 @@ interface ExpiryXApi {
     @POST("auth/google")
     suspend fun googleSignIn(@Body body: GoogleAuthRequest): AuthTokenResponse
 
+    @POST("auth/firebase")
+    suspend fun firebaseAuth(@Body body: FirebaseAuthRequest): AuthTokenResponse
+
     @POST("auth/role")
     suspend fun selectRole(@Body body: SelectRoleRequest): AuthTokenResponse
 

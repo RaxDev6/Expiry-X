@@ -13,6 +13,7 @@ from app.api.v1 import (
     products,
     sellers,
     uploads,
+    ws,
 )
 
 api_router = APIRouter()
@@ -28,3 +29,4 @@ api_router.include_router(notifications.router)
 api_router.include_router(analytics.router)
 api_router.include_router(admin.router)
 api_router.include_router(uploads.router)
+api_router.include_router(ws.router)

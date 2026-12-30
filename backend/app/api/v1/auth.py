@@ -8,6 +8,7 @@ from app.models.user import User
 from app.schemas.auth import (
     AuthTokenResponse,
     DevOtpResponse,
+    FirebaseAuthRequest,
     ForgotPasswordRequest,
     GoogleAuthRequest,
     LoginRequest,
@@ -54,6 +55,17 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> AuthTokenResp
 )
 def google_sign_in(payload: GoogleAuthRequest, db: Session = Depends(get_db)) -> AuthTokenResponse:
     return auth_service.google_sign_in(db, payload)
+
+
+@router.post(
+    "/firebase",
+    response_model=AuthTokenResponse,
+    dependencies=[Depends(rate_limit_auth)],
+)
+def firebase_sign_in(
+    payload: FirebaseAuthRequest, db: Session = Depends(get_db)
+) -> AuthTokenResponse:
+    return auth_service.authenticate_with_firebase(db, payload)
 
 
 @router.post("/role", response_model=AuthTokenResponse)

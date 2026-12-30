@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.exceptions import AppException
 from app.core.logging import configure_logging
+from app.core.realtime import start_outbox_dispatcher, stop_outbox_dispatcher
 from app.db.seed import seed_defaults
 import app.models  # noqa: F401
 from app.workers.scheduler import start_scheduler, stop_scheduler
@@ -35,9 +36,11 @@ async def lifespan(_app: FastAPI):
         db.close()
 
     start_scheduler()
+    start_outbox_dispatcher()
     try:
         yield
     finally:
+        await stop_outbox_dispatcher()
         stop_scheduler()
 
 

@@ -11,6 +11,8 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.firebase import verify_firebase_id_token
+from app.core.realtime import enqueue_sync_event
 from app.core.exceptions import (
     AppException,
     ConflictException,
@@ -39,6 +41,7 @@ from app.models.user import (
 )
 from app.schemas.auth import (
     AuthTokenResponse,
+    FirebaseAuthRequest,
     GoogleAuthRequest,
     LoginRequest,
     ProfileUpdateRequest,
@@ -400,6 +403,103 @@ def select_role(db: Session, user: User, payload: SelectRoleRequest) -> AuthToke
         )
     )
     access_token, refresh_token = _issue_tokens(db, user)
+    db.commit()
+    db.refresh(user)
+
+    user_response = UserResponse.model_validate(user)
+    return AuthTokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.access_token_expire_minutes * 60,
+        user=user_response,
+        needs_role_selection=not user_response.is_setup_complete,
+    )
+
+
+def authenticate_with_firebase(db: Session, payload: FirebaseAuthRequest) -> AuthTokenResponse:
+    """Verify a Firebase ID token and create or retrieve the single ExpiryX account.
+
+    Roles are never accepted from clients; new accounts default to CONSUMER.
+    """
+    decoded = verify_firebase_id_token(payload.id_token)
+    firebase_uid: str = decoded["uid"]
+    raw_email = decoded.get("email")
+    if not raw_email:
+        raise UnauthorizedException("Google account must provide an email address", code="EMAIL_REQUIRED")
+    email = str(raw_email).strip().lower()
+    email_verified = bool(decoded.get("email_verified", False))
+    display_name = (decoded.get("name") or email.split("@")[0]).strip()[:120]
+    picture = decoded.get("picture")
+    sign_in_provider = (decoded.get("firebase") or {}).get("sign_in_provider") or "google"
+
+    user = db.scalar(select(User).where(User.firebase_uid == firebase_uid))
+    if user is None:
+        existing_by_email = db.scalar(select(User).where(User.email == email))
+        if existing_by_email is not None:
+            if existing_by_email.firebase_uid and existing_by_email.firebase_uid != firebase_uid:
+                raise ConflictException(
+                    "This email is already linked to a different Google account",
+                    code="FIREBASE_UID_MISMATCH",
+                )
+            if not email_verified:
+                raise ForbiddenException(
+                    "Verify your email address before linking your Google account",
+                    code="EMAIL_NOT_VERIFIED",
+                )
+            user = existing_by_email
+            user.firebase_uid = firebase_uid
+            user.email_verified = True
+            if user.auth_provider == "password":
+                user.auth_provider = sign_in_provider
+            if user.consumer_profile and not user.consumer_profile.avatar_url and picture:
+                user.consumer_profile.avatar_url = str(picture)[:512]
+        else:
+            user = User(
+                firebase_uid=firebase_uid,
+                auth_provider=sign_in_provider,
+                email=email,
+                password_hash=hash_password(secrets.token_urlsafe(32)),
+                role=UserRole.CONSUMER,
+                status=AccountStatus.ACTIVE,
+                email_verified=email_verified,
+                timezone=(payload.timezone or "UTC").strip()[:64],
+                last_login_at=utc_now(),
+            )
+            db.add(user)
+            db.flush()
+            db.add(
+                ConsumerProfile(
+                    user_id=user.id,
+                    full_name=display_name or "ExpiryX User",
+                    avatar_url=str(picture)[:512] if picture else None,
+                    default_currency=settings.default_currency,
+                )
+            )
+            db.add(
+                ActivityLog(
+                    actor_user_id=user.id,
+                    action="user_registered_firebase",
+                    entity_type="user",
+                    entity_id=user.id,
+                )
+            )
+
+    if user.status == AccountStatus.SUSPENDED:
+        raise ForbiddenException("Your account has been suspended", code="ACCOUNT_SUSPENDED")
+    if user.status == AccountStatus.DEACTIVATED:
+        raise ForbiddenException("Your account has been deactivated", code="ACCOUNT_DEACTIVATED")
+
+    user.last_login_at = utc_now()
+    access_token, refresh_token = _issue_tokens(db, user)
+    enqueue_sync_event(
+        db,
+        event_type="profile.updated",
+        entity_type="user",
+        entity_id=user.id,
+        scope="user",
+        target_user_id=user.id,
+        payload={"user_id": user.id, "role": user.role.value},
+    )
     db.commit()
     db.refresh(user)
 

@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     expiry_check_interval_minutes: int = 60
 
+    firebase_credentials_path: str = ""
+    firebase_project_id: str = ""
     fcm_credentials_path: str = ""
     google_client_id: str = ""
 

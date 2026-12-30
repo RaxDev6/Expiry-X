@@ -84,6 +84,16 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class FirebaseAuthRequest(BaseModel):
+    """Exchange a verified Firebase ID token for ExpiryX JWT tokens.
+
+    Roles are never accepted from clients.
+    """
+
+    id_token: str = Field(min_length=20)
+    timezone: str = Field(default="UTC", max_length=64)
+
+
 class GoogleAuthRequest(BaseModel):
     id_token: str = Field(min_length=10, max_length=4096)
     timezone: str = Field(default="UTC", max_length=64)
@@ -173,6 +183,8 @@ class AdminProfileResponse(ORMModel):
 
 class UserResponse(ORMModel):
     id: str
+    firebase_uid: str | None = None
+    auth_provider: str = "password"
     email: str
     phone: str | None = None
     role: UserRole

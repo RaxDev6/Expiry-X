@@ -1,22 +1,58 @@
+<div align="center">
+
+<img src="./docs/images/expiryx-hero.jpg" alt="ExpiryX — Cross-Platform Expiry Management" width="100%" />
+
 # ExpiryX
 
-Full-stack expiry-date management ecosystem for consumers, sellers, and platform administrators.
+**Smart expiry-date tracking, batch inventory management, and near-expiry deal discovery — synchronized in real time across Web and Android.**
 
-- **Backend (`backend/`)**: Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic migrations, Argon2id password hashing, JWT access + rotating refresh tokens, APScheduler expiry notification worker, optional Firebase Cloud Messaging (FCM), SQLite (dev) / PostgreSQL (prod).
-- **Android (`android/`)**: Native Kotlin, Jetpack Compose, Material 3, MVVM, Coroutines/Flow, Retrofit/OkHttp with automatic token refresh, Room offline cache, Hilt DI, Navigation Compose, CameraX + ML Kit barcode scanning, WorkManager periodic sync.
+![Python](https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203.12+-0f766e?style=flat-square&logo=python&logoColor=white)
+![Next.js](https://img.shields.io/badge/Web-Next.js%20%7C%20TypeScript-111827?style=flat-square&logo=nextdotjs&logoColor=white)
+![Android](https://img.shields.io/badge/Android-Kotlin%20%7C%20Jetpack%20Compose-14b8a6?style=flat-square&logo=android&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-336791?style=flat-square&logo=postgresql&logoColor=white)
+![Firebase](https://img.shields.io/badge/Auth-Firebase%20Google%20Sign--In-f59e0b?style=flat-square&logo=firebase&logoColor=white)
 
----
+[Architecture](docs/ARCHITECTURE.md) · [API Reference](docs/API.md) · [Deployment](docs/DEPLOYMENT.md) · [Android Build](docs/ANDROID_BUILD.md)
 
-## Architecture Overview
-
-- **Role isolation**: Dedicated Consumer, Seller, and Administrator experiences enforced at both the FastAPI dependency layer (`require_consumer`, `require_seller`, `require_admin`) and Android navigation graph.
-- **Batch-based seller inventory**: Each `Inventory` item supports multiple `InventoryBatch` rows with independent manufacturing/expiry dates, quantities, purchase prices, and selling prices. Adding a new batch never overwrites existing batches.
-- **Authoritative backend calculations**: Expiry status (`fresh`, `expiring_soon`, `expiring_today`, `expired`), remaining shelf life, discounted prices, order totals, and automatic deal deactivation are computed and validated server-side.
-- **Duplicate-free notifications**: `Notification.dedupe_key` enforces uniqueness across reminder intervals (`7, 3, 1, 0` days by default) and expired alerts.
+</div>
 
 ---
 
-## 1. Backend Setup
+## Overview
+
+ExpiryX is a **Python-first**, unified cross-platform ecosystem built for three distinct roles:
+
+| Role | Experience |
+| :--- | :--- |
+| **Consumer** | Track household groceries & medicines, scan barcodes, browse an expiry calendar, receive duplicate-free reminders, and save near-expiry deals. |
+| **Seller** | Manage batch-based inventory with independent expiry dates, track low/expired stock, publish discounted listings, and monitor analytics. |
+| **Administrator** | Oversee platform stats, verify seller businesses, moderate reported listings, and manage user accounts. |
+
+---
+
+## Architecture
+
+One **FastAPI + PostgreSQL** backend serves as the single source of truth for both clients, with **transactional outbox + authenticated WebSockets** delivering real-time updates across devices.
+
+```
+ExpiryX/
+├── backend/    # FastAPI, SQLAlchemy 2.0, PostgreSQL, Alembic, Firebase Admin SDK, WebSockets
+├── web/        # Next.js (App Router), TypeScript, Tailwind CSS, Firebase JS SDK (Vercel-ready)
+├── android/    # Native Kotlin, Jetpack Compose, Material 3, Room, Hilt, Credential Manager
+└── docs/       # ARCHITECTURE.md, API.md, DEPLOYMENT.md, ANDROID_BUILD.md
+```
+
+### Unified Authentication & Real-Time Sync
+
+1. **Google Sign-In:** Native **Android Credential Manager** or **Firebase JS SDK** issues a signed Firebase ID token.
+2. **Backend Verification:** `POST /api/v1/auth/firebase` verifies the token via **Firebase Admin SDK** (`check_revoked=True`), prevents duplicate accounts by `firebase_uid`, enforces roles server-side, and returns ExpiryX JWT access + rotating refresh tokens.
+3. **Live Sync:** Every database write emits a `SyncOutboxEvent` inside the same transaction and pushes to authorized connected WebSocket clients (`/api/v1/ws?token=<access_jwt>`). Offline clients catch up via `GET /api/v1/sync/events`.
+
+---
+
+## Quick Start
+
+### 1. Backend (FastAPI + PostgreSQL)
 
 ```powershell
 cd backend
@@ -29,61 +65,41 @@ python -m app.db.seed
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-- OpenAPI / Swagger UI: `http://127.0.0.1:8000/docs`
-- Health check: `http://127.0.0.1:8000/health`
-- To create an administrator account, set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `backend/.env` before running `python -m app.db.seed`. Public admin registration is blocked.
+- Swagger UI: `http://127.0.0.1:8000/docs`
+- Health Check: `http://127.0.0.1:8000/health`
 
-### Run Backend Tests
-
-```powershell
-cd backend
-pytest
-```
-
-### Deploy Backend to Production
+### 2. Web (Next.js)
 
 ```powershell
-cd backend
-docker compose up --build -d
+cd web
+Copy-Item .env.example .env.local
+npm install
+npm run dev
 ```
 
-Set strong production secrets (`JWT_SECRET_KEY`, `POSTGRES_PASSWORD`, `CORS_ORIGINS`, `APP_ENV=production`, `DEBUG=false`) and serve behind HTTPS.
+Fill in `NEXT_PUBLIC_API_BASE_URL` and your `NEXT_PUBLIC_FIREBASE_*` keys inside `web/.env.local`. Ready to deploy on **Vercel** with Root Directory set to `web`.
 
----
+### 3. Android (Kotlin + Jetpack Compose)
 
-## 2. Android Setup & Networking
-
-Open `android/` in Android Studio (AGP 8.7.3, Kotlin 2.0.21, compileSdk 35, minSdk 26).
-
-### API Base URL Configuration
-
-Configured in `android/gradle.properties` (injected into `BuildConfig.API_BASE_URL`):
-
-- **Android Emulator** (default): `EXPIRYX_DEV_BASE_URL=http://10.0.2.2:8000/api/v1/`
-- **Physical device on same Wi-Fi**: Replace `10.0.2.2` with your host machine's LAN IP (e.g. `http://192.168.1.42:8000/api/v1/`). Cleartext HTTP is permitted **only** in the `debug` build variant (`src/debug/res/xml/network_security_config.xml`).
-- **Production release**: Set `EXPIRYX_PROD_BASE_URL=https://your-deployed-domain/api/v1/` (HTTPS enforced).
-
-### Build APKs & Run Unit Tests
+Open the project root (`C:\projects\expiry x`) or `android/` directly in **Android Studio**, place `google-services.json` inside `android/app/`, and set `FIREBASE_WEB_CLIENT_ID` in `android/gradle.properties`.
 
 ```powershell
 cd android
-# Unit tests
-.\gradlew.bat testDebugUnitTest
-
-# Debug APK (outputs to app/build/outputs/apk/debug/)
-.\gradlew.bat assembleDebug
-
-# Release APK (copy keystore.properties.example -> keystore.properties first)
-.\gradlew.bat assembleRelease
+gradle assembleDebug --no-daemon --stacktrace     # Auto-signed debug APKs
+gradle assembleRelease --no-daemon --stacktrace   # Release APKs (arm64-v8a & universal)
 ```
-
-> Never commit `keystore.properties`, `.jks`/`.keystore` files, `.env`, or `google-services.json`.
 
 ---
 
-## Current Status & Known Limitations
+## Documentation
 
-- **Code implemented, builds/tests not executed in this workspace**: Gradle sync, APK compilation, and `pytest` runs were intentionally left to the user to execute in their local Android Studio / Python environment.
-- **Image upload UI**: The backend provides a validated `/api/v1/uploads` endpoint (JPEG/PNG/WEBP/PDF with magic-byte checks and size limit), while the Android forms currently focus on structured text/barcode entry without an image picker modal.
-- **Location-based discovery**: Backend Haversine distance sorting (`lat`, `lon`, `sort_by=distance`) is ready and optional location permissions are declared in the manifest; wiring `FusedLocationProviderClient` into `DiscoverDealsScreen` is the next incremental enhancement.
-- **Gradle Wrapper JAR**: Open `android/` in Android Studio (or run `gradle wrapper`) to generate `gradlew` / `gradle-wrapper.jar` locally before running CLI Gradle builds.
+- **[Architecture](docs/ARCHITECTURE.md)** — Python-first responsibility split, auth flow, and transactional outbox sync.
+- **[API Reference](docs/API.md)** — REST endpoints, WebSocket protocol, and catch-up sync contract.
+- **[Deployment Guide](docs/DEPLOYMENT.md)** — Deploying FastAPI + PostgreSQL and Next.js on Vercel.
+- **[Android Build Guide](docs/ANDROID_BUILD.md)** — Building `arm64-v8a` and `universal` APKs locally and via GitHub Actions.
+
+---
+
+<div align="center">
+  <sub>Built with Python, FastAPI, Next.js, Kotlin, Jetpack Compose, and Firebase.</sub>
+</div>

@@ -8,6 +8,10 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
@@ -19,6 +23,7 @@ val devBaseUrl = (project.findProperty("EXPIRYX_DEV_BASE_URL") as String?)
     ?: "http://10.0.2.2:8000/api/v1/"
 val prodBaseUrl = (project.findProperty("EXPIRYX_PROD_BASE_URL") as String?)
     ?: "https://api.expiryx.app/api/v1/"
+val firebaseWebClientId = (project.findProperty("FIREBASE_WEB_CLIENT_ID") as String?) ?: ""
 
 android {
     namespace = "com.expiryx"
@@ -33,6 +38,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        buildConfigField("String", "FIREBASE_WEB_CLIENT_ID", "\"$firebaseWebClientId\"")
     }
 
     splits {
@@ -141,6 +147,12 @@ dependencies {
     implementation(libs.mlkit.barcode)
     implementation(libs.mlkit.text.recognition)
     implementation(libs.play.services.location)
+
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockk)

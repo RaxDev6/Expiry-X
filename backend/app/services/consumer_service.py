@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException, ConflictException, NotFoundException
+from app.core.realtime import enqueue_sync_event
 from app.models.catalog import Product, ProductCategory
 from app.models.consumer import ConsumerProduct
 from app.models.enums import ConsumerProductOutcome, ExpiryStatus
@@ -313,6 +314,16 @@ def create_product(
         notes=payload.notes.strip() if payload.notes else None,
     )
     db.add(item)
+    db.flush()
+    enqueue_sync_event(
+        db,
+        event_type="consumer_product.created",
+        entity_type="consumer_product",
+        entity_id=item.id,
+        scope="user",
+        target_user_id=user.id,
+        payload={"id": item.id, "name": item.name, "expiry_date": str(item.expiry_date)},
+    )
     db.commit()
     db.refresh(item)
     return _to_response(item, user.timezone)
@@ -360,6 +371,15 @@ def update_product(
         item.outcome = payload.outcome
         item.outcome_at = utc_now() if payload.outcome != ConsumerProductOutcome.ACTIVE else None
 
+    enqueue_sync_event(
+        db,
+        event_type="consumer_product.updated",
+        entity_type="consumer_product",
+        entity_id=item.id,
+        scope="user",
+        target_user_id=user.id,
+        payload={"id": item.id, "name": item.name, "expiry_date": str(item.expiry_date)},
+    )
     db.commit()
     db.refresh(item)
     return _to_response(item, user.timezone)
@@ -374,6 +394,15 @@ def delete_product(db: Session, user: User, product_id: str) -> None:
     )
     if item is None:
         raise NotFoundException("Product not found")
+    enqueue_sync_event(
+        db,
+        event_type="consumer_product.deleted",
+        entity_type="consumer_product",
+        entity_id=item.id,
+        scope="user",
+        target_user_id=user.id,
+        payload={"id": item.id},
+    )
     db.delete(item)
     db.commit()
 

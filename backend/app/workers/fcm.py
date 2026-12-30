@@ -3,42 +3,14 @@
 Disabled gracefully when FCM_CREDENTIALS_PATH is not configured.
 """
 import logging
-from pathlib import Path
 
-from app.core.config import settings
+from app.core.firebase import ensure_firebase_initialized
 
 logger = logging.getLogger(__name__)
 
-_fcm_initialized = False
-_fcm_available = False
-
 
 def _ensure_fcm_initialized() -> bool:
-    global _fcm_initialized, _fcm_available
-    if _fcm_initialized:
-        return _fcm_available
-    _fcm_initialized = True
-    creds_path = settings.fcm_credentials_path.strip()
-    if not creds_path:
-        _fcm_available = False
-        return False
-    path = Path(creds_path)
-    if not path.exists():
-        logger.warning("FCM credentials file not found at %s; push disabled", creds_path)
-        _fcm_available = False
-        return False
-    try:
-        import firebase_admin
-        from firebase_admin import credentials
-
-        if not firebase_admin._apps:
-            cred = credentials.Certificate(str(path))
-            firebase_admin.initialize_app(cred)
-        _fcm_available = True
-    except Exception as exc:  # pragma: no cover - optional runtime dep
-        logger.exception("Failed to initialize Firebase Admin SDK: %s", exc)
-        _fcm_available = False
-    return _fcm_available
+    return ensure_firebase_initialized()
 
 
 def send_push_notification(

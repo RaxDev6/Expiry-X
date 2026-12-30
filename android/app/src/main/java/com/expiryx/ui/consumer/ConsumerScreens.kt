@@ -155,9 +155,15 @@ private fun ProductRowCard(product: ConsumerProductDto, onClick: () -> Unit) {
     ExpiryXCard(onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            ProductImage(
+                name = product.name,
+                category = product.category?.name,
+                imageUrl = product.imageUrl,
+                modifier = Modifier.size(56.dp)
+            )
             Column(Modifier.weight(1f)) {
                 Text(product.name, style = MaterialTheme.typography.titleMedium)
                 val subtitle = listOfNotNull(
@@ -515,6 +521,15 @@ fun ProductDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(Spacing.md)
             ) {
                 ExpiryXCard {
+                    ProductImage(
+                        name = p.name,
+                        category = p.category?.name,
+                        imageUrl = p.imageUrl,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp)
+                    )
+                    Spacer(Modifier.height(Spacing.md))
                     ExpiryStatusBadge(p.expiryStatus)
                     Spacer(Modifier.height(Spacing.sm))
                     Text(p.name, style = MaterialTheme.typography.headlineSmall)
