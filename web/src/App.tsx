@@ -2,6 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api, clearSession, getStoredToken, saveSession } from "./api";
 import { REALTIME_EVENTS, realtimeClient } from "./realtime";
 import { AndroidDownloadButton } from "./components/AndroidDownloadButton";
+import { LandingView } from "./components/LandingView";
+import { ScanProductView } from "./components/ScanProductView";
+import {
+  InventoryDetailModal,
+  SellerActivityView,
+  SellerBulkImportView,
+  SellerExpiryBucketsView,
+  SellerProfileEditor,
+} from "./components/SellerOperationsView";
 import {
   IconAdd,
   IconAnalytics,
@@ -10,11 +19,14 @@ import {
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
+  IconClock,
   IconClose,
   IconDashboard,
   IconDirections,
   IconDownload,
+  IconEdit,
   IconHeart,
+  IconHistory,
   IconHome,
   IconInbox,
   IconInventory,
@@ -23,6 +35,7 @@ import {
   IconMoon,
   IconPerson,
   IconRefresh,
+  IconScanner,
   IconSearch,
   IconShield,
   IconSparkles,
@@ -31,6 +44,7 @@ import {
   IconSwitch,
   IconTag,
   IconTrash,
+  IconUpload,
 } from "./components/Icons";
 import { resolveProductImage } from "./productImages";
 import type {
@@ -44,6 +58,8 @@ import type {
   ConsumerProduct,
   Deal,
   DiscountRecommendation,
+  InventoryBatchItem,
+  InventoryDetailItem,
   NearbyShop,
   NotificationItem,
   NotificationPreference,
@@ -57,7 +73,9 @@ import type {
 } from "./types";
 
 type View =
+  | "landing"
   | "consumer-home"
+  | "consumer-scan"
   | "consumer-products"
   | "consumer-calendar"
   | "deals"
@@ -66,6 +84,10 @@ type View =
   | "saved"
   | "seller-dashboard"
   | "seller-inventory"
+  | "seller-expiry"
+  | "seller-scan"
+  | "seller-import"
+  | "seller-activity"
   | "seller-intel"
   | "seller-deals"
   | "admin-dashboard"
@@ -159,7 +181,7 @@ function defaultViewForRole(r: string | null): View {
   if (r === "seller") return "seller-dashboard";
   if (r === "admin") return "admin-dashboard";
   if (r === "consumer") return "consumer-home";
-  return "deals";
+  return "landing";
 }
 
 export default function App() {
@@ -194,9 +216,26 @@ export default function App() {
   const [productStatusFilter, setProductStatusFilter] = useState("all");
   const [showAddProduct, setShowAddProduct] = useState(false);
   const [newProdName, setNewProdName] = useState("");
+  const [newProdBrand, setNewProdBrand] = useState("");
   const [newProdExpiry, setNewProdExpiry] = useState("");
   const [newProdQty, setNewProdQty] = useState("1");
   const [newProdStorage, setNewProdStorage] = useState("");
+  const [editingProduct, setEditingProduct] = useState<ConsumerProduct | null>(null);
+  const [selectedInventory, setSelectedInventory] = useState<InventoryDetailItem | null>(null);
+  const [showAddInventory, setShowAddInventory] = useState(false);
+  const [newInvName, setNewInvName] = useState("");
+  const [newInvBatch, setNewInvBatch] = useState("B-001");
+  const [newInvExpiry, setNewInvExpiry] = useState("");
+  const [newInvQty, setNewInvQty] = useState("10");
+  const [newInvSellPrice, setNewInvSellPrice] = useState("");
+  const [authTab, setAuthTab] = useState<"login" | "register" | "verify" | "forgot">("login");
+  const [regRole, setRegRole] = useState<"consumer" | "seller">("consumer");
+  const [regName, setRegName] = useState("");
+  const [regBizName, setRegBizName] = useState("");
+  const [regBizAddr, setRegBizAddr] = useState("");
+  const [authOtp, setAuthOtp] = useState("");
+  const [authNewPass, setAuthNewPass] = useState("");
+  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [calendarCursor, setCalendarCursor] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -615,8 +654,12 @@ export default function App() {
       return [
         { id: "seller-dashboard", label: "Dashboard", shortLabel: "Dashboard", icon: () => <IconDashboard size={20} /> },
         { id: "seller-inventory", label: "Inventory", shortLabel: "Inventory", icon: () => <IconInventory size={20} /> },
+        { id: "seller-expiry", label: "Expiry Monitor", shortLabel: "Expiry", icon: () => <IconClock size={20} /> },
+        { id: "seller-scan", label: "Scan Product", shortLabel: "Scan", icon: () => <IconScanner size={20} /> },
+        { id: "seller-import", label: "CSV Import", shortLabel: "CSV", icon: () => <IconUpload size={20} /> },
+        { id: "seller-activity", label: "Activity Log", shortLabel: "Log", icon: () => <IconHistory size={20} /> },
+        { id: "seller-deals", label: "Deals (Optional)", shortLabel: "Deals", icon: () => <IconTag size={20} /> },
         { id: "seller-intel", label: "Intelligence", shortLabel: "Intel", icon: () => <IconSparkles size={20} /> },
-        { id: "seller-deals", label: "My Deals", shortLabel: "Deals", icon: () => <IconTag size={20} /> },
         { id: "analytics", label: "Analytics", shortLabel: "Analytics", icon: () => <IconAnalytics size={20} /> },
         { id: "notifications", label: "Alerts", shortLabel: "Alerts", icon: () => <IconBell size={20} /> },
         { id: "privacy", label: "Profile & Settings", shortLabel: "Profile", icon: () => <IconPerson size={20} /> },
@@ -625,24 +668,25 @@ export default function App() {
     if (role === "consumer") {
       return [
         { id: "consumer-home", label: "Home", shortLabel: "Home", icon: () => <IconHome size={20} /> },
-        { id: "consumer-products", label: "Products", shortLabel: "Products", icon: () => <IconInventory size={20} /> },
-        { id: "deals", label: "Discover", shortLabel: "Discover", icon: () => <IconTag size={20} /> },
+        { id: "consumer-scan", label: "Scan Product", shortLabel: "Scan", icon: () => <IconScanner size={20} /> },
+        { id: "consumer-products", label: "My Products", shortLabel: "Products", icon: () => <IconInventory size={20} /> },
+        { id: "consumer-calendar", label: "Expiry Calendar", shortLabel: "Calendar", icon: () => <IconCalendar size={20} /> },
         { id: "notifications", label: "Alerts", shortLabel: "Alerts", icon: () => <IconBell size={20} /> },
-        { id: "consumer-calendar", label: "Calendar", shortLabel: "Calendar", icon: () => <IconCalendar size={20} /> },
+        { id: "analytics", label: "Analytics", shortLabel: "Analytics", icon: () => <IconAnalytics size={20} /> },
+        { id: "deals", label: "Near-Expiry Deals", shortLabel: "Deals", icon: () => <IconTag size={20} /> },
         { id: "shops", label: "Nearby Shops", shortLabel: "Shops", icon: () => <IconStorefront size={20} /> },
-        { id: "for-you", label: "For You", shortLabel: "For You", icon: () => <IconSparkles size={20} /> },
         {
           id: "saved",
           label: savedDeals.length > 0 ? `Saved (${savedDeals.length})` : "Saved",
           shortLabel: "Saved",
           icon: (active) => <IconHeart size={20} filled={active} />,
         },
-        { id: "analytics", label: "Analytics", shortLabel: "Analytics", icon: () => <IconAnalytics size={20} /> },
         { id: "privacy", label: "Profile & Settings", shortLabel: "Profile", icon: () => <IconPerson size={20} /> },
       ];
     }
     return [
-      { id: "deals", label: "Smart Deals", shortLabel: "Discover", icon: () => <IconTag size={20} /> },
+      { id: "landing", label: "Overview", shortLabel: "Home", icon: () => <IconHome size={20} /> },
+      { id: "deals", label: "Near-Expiry Deals", shortLabel: "Deals", icon: () => <IconTag size={20} /> },
       { id: "shops", label: "Nearby Shops", shortLabel: "Shops", icon: () => <IconStorefront size={20} /> },
     ];
   }, [role, savedDeals.length]);
@@ -650,37 +694,45 @@ export default function App() {
   const mobileNavItems = useMemo(() => {
     if (role === "consumer") {
       return navItems.filter((n) =>
-        ["consumer-home", "consumer-products", "deals", "notifications", "privacy"].includes(n.id)
+        ["consumer-home", "consumer-products", "consumer-scan", "notifications", "privacy"].includes(n.id)
       );
     }
     if (role === "seller") {
       return navItems.filter((n) =>
-        ["seller-dashboard", "seller-inventory", "seller-intel", "seller-deals", "privacy"].includes(n.id)
+        ["seller-dashboard", "seller-inventory", "seller-expiry", "seller-scan", "privacy"].includes(n.id)
       );
     }
     return navItems.slice(0, 5);
   }, [navItems, role]);
 
   const pageTitle: Record<View, { title: string; subtitle: string }> = {
+    landing: {
+      title: "ExpiryX",
+      subtitle: "Smart product expiry tracking & inventory management",
+    },
     "consumer-home": {
       title: consumerDashboard?.greeting_name
         ? `Hello, ${consumerDashboard.greeting_name}`
         : "ExpiryX",
-      subtitle: "Here is what needs your attention today",
+      subtitle: "Track expiry dates before waste happens",
+    },
+    "consumer-scan": {
+      title: "Scan Product",
+      subtitle: "Barcode lookup & OCR expiry-date extraction",
     },
     "consumer-products": {
       title: "My Products",
-      subtitle: "Search, filter, and manage everything you track",
+      subtitle: "Search, filter, edit, and manage tracked items",
     },
     "consumer-calendar": {
       title: "Expiry Calendar",
       subtitle: "Select a date to inspect expiring items",
     },
     deals: {
-      title: "Smart Deals",
+      title: "Near-Expiry Deals",
       subtitle: coords
-        ? "Location active · Verified seller discounts"
-        : "Near-expiry offers synced from active inventory",
+        ? "Supporting waste-reduction offers · Location active"
+        : "Supporting waste-reduction offers from verified sellers",
     },
     shops: {
       title: "Nearby Shops",
@@ -698,19 +750,35 @@ export default function App() {
       title: sellerDashboard?.business_name || "Seller Dashboard",
       subtitle: sellerDashboard
         ? `Verification: ${sellerDashboard.verification_status}`
-        : "Overview of stock, expiry risk, and listings",
+        : "Overview of stock, expiry risk, and batches",
     },
     "seller-inventory": {
-      title: "Inventory",
+      title: "Store Inventory",
       subtitle: "Batch-level expiry tracking synced with Android",
+    },
+    "seller-expiry": {
+      title: "Expiry Monitoring",
+      subtitle: "Expired, today, 3-day, 7-day, and 30-day stock buckets",
+    },
+    "seller-scan": {
+      title: "Scan Inventory",
+      subtitle: "Barcode lookup & OCR batch extraction",
+    },
+    "seller-import": {
+      title: "CSV Bulk Import",
+      subtitle: "Import multiple products and expiry batches",
+    },
+    "seller-activity": {
+      title: "Stock Movement Log",
+      subtitle: "Additions, sales, write-offs, and deal activity",
     },
     "seller-intel": {
       title: "Expiry Intelligence",
       subtitle: "Risk classification & smart discount suggestions",
     },
     "seller-deals": {
-      title: "My Deals",
-      subtitle: "Manage active near-expiry listings",
+      title: "Deals (Optional)",
+      subtitle: "Supporting waste-reduction discounts on eligible stock",
     },
     "admin-dashboard": {
       title: "Admin Dashboard",
@@ -721,7 +789,7 @@ export default function App() {
       subtitle: "Duplicate-free alerts synced across devices",
     },
     analytics: {
-      title: role === "seller" ? "Seller Analytics" : "Consumer Analytics",
+      title: role === "seller" ? "Inventory Analytics" : "Consumer Analytics",
       subtitle: "Live metrics synced with your account",
     },
     privacy: {
@@ -776,6 +844,7 @@ export default function App() {
     setSellerIntel(null);
     setSellerDashboard(null);
     setSellerInventory([]);
+    setSelectedInventory(null);
     setConsumerDashboard(null);
     setConsumerProducts([]);
     setAdminStats(null);
@@ -785,7 +854,47 @@ export default function App() {
     setUnreadCount(0);
     setPersonalized(null);
     setSavedDeals([]);
-    setView("deals");
+    setView("landing");
+  };
+
+  const openInventoryDetail = async (id: string) => {
+    try {
+      setSelectedInventory(await api.getInventoryDetail(id));
+    } catch (e) {
+      flash((e as Error).message, true);
+    }
+  };
+
+  const handleCreateDealFromBatch = (batch: InventoryBatchItem) => {
+    if (batch.expiry_status === "expired" || batch.days_until_expiry < 0) {
+      flash("Expired batches cannot be listed as discount offers.", true);
+      return;
+    }
+    setSelectedInventory(null);
+    setPublishTarget({
+      batch_id: batch.id,
+      product_name: batch.inventory_name || "Inventory item",
+      batch_number: batch.batch_number,
+      expiry_date: batch.expiry_date,
+      days_until_expiry: batch.days_until_expiry,
+      risk_level: "warning",
+      priority_score: 50,
+      quantity: batch.quantity,
+      original_price: batch.selling_price,
+      minimum_price_floor: batch.minimum_selling_price || "0",
+      recommended_discount_min: "10",
+      recommended_discount_max: "50",
+      suggested_discount_pct: "25",
+      suggested_price: batch.selling_price,
+      estimated_recovery_value: "0",
+      estimated_loss_if_unsold: "0",
+      has_active_deal: false,
+      can_publish_deal: true,
+      rationale: ["Discount configured manually from eligible non-expired batch."],
+    });
+    setPublishDiscount("25");
+    setPublishQty(batch.quantity);
+    setPublishDays("3");
   };
 
   const handleAddConsumerProduct = async (e: React.FormEvent) => {
@@ -955,6 +1064,298 @@ export default function App() {
       </article>
     );
   };
+
+  const renderAuthModal = () =>
+    showAuth ? (
+      <div className="modal-backdrop" onClick={() => setShowAuth(false)}>
+        <div
+          className="modal-panel"
+          onClick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="sheet-handle" />
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, textAlign: "center" }}>
+            <div className="brand-mark brand-mark-lg">
+              <IconInventory size={30} />
+            </div>
+            <h2 className="type-headline-medium" style={{ marginTop: 4 }}>
+              {authTab === "login"
+                ? "Sign in to ExpiryX"
+                : authTab === "register"
+                  ? "Create ExpiryX account"
+                  : authTab === "verify"
+                    ? "Verify email"
+                    : "Reset password"}
+            </h2>
+            <p className="type-body-small" style={{ maxWidth: 340 }}>
+              Use the same account as the ExpiryX Android app to keep your products, inventory, and alerts in sync.
+            </p>
+          </div>
+
+          {(authTab === "login" || authTab === "register") && (
+            <div className="tab-row" style={{ margin: "0 0 4px", padding: 0 }}>
+              <button
+                type="button"
+                className={`tab-item flex-1 ${authTab === "login" ? "active" : ""}`}
+                onClick={() => setAuthTab("login")}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                className={`tab-item flex-1 ${authTab === "register" ? "active" : ""}`}
+                onClick={() => setAuthTab("register")}
+              >
+                Create account
+              </button>
+            </div>
+          )}
+
+          {authTab === "login" && (
+            <form className="stack-sm" onSubmit={handleLogin}>
+              <div className="field-group">
+                <label className="field-label" htmlFor="auth-email">Email</label>
+                <input
+                  id="auth-email"
+                  className="ex-input"
+                  type="email"
+                  required
+                  placeholder="you@example.com"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="auth-password">Password</label>
+                <input
+                  id="auth-password"
+                  className="ex-input"
+                  type="password"
+                  required
+                  placeholder="Password"
+                  value={authPass}
+                  onChange={(e) => setAuthPass(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn-primary btn-lg btn-full">
+                Sign in with email
+              </button>
+              <div className="row-between">
+                <button type="button" className="btn-text btn-sm" onClick={() => setAuthTab("forgot")}>
+                  Forgot password?
+                </button>
+                <button type="button" className="btn-text btn-sm" onClick={() => setShowAuth(false)}>
+                  Cancel
+                </button>
+              </div>
+              <p className="type-label-small" style={{ color: "var(--md-on-surface-variant)", textAlign: "center", margin: 0 }}>
+                Google Sign-In requires installing the Firebase JS SDK with VITE_FIREBASE_* keys.
+              </p>
+            </form>
+          )}
+
+          {authTab === "register" && (
+            <form
+              className="stack-sm"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  const res = await api.register({
+                    role: regRole,
+                    email: authEmail,
+                    password: authPass,
+                    full_name: regRole === "consumer" ? regName : undefined,
+                    business_name: regRole === "seller" ? regBizName : undefined,
+                    owner_name: regRole === "seller" ? regName : undefined,
+                    business_category: regRole === "seller" ? "Grocery" : undefined,
+                    business_address: regRole === "seller" ? regBizAddr : undefined,
+                  });
+                  saveSession(res.access_token, res.refresh_token, res.user.role, res.user.email);
+                  setRole(res.user.role);
+                  setEmail(res.user.email);
+                  setDevOtpHint(res.dev_otp || null);
+                  setShowAuth(false);
+                  setView(defaultViewForRole(res.user.role));
+                  flash(`Welcome to ExpiryX, ${res.user.email}!`);
+                } catch (err) {
+                  flash((err as Error).message, true);
+                }
+              }}
+            >
+              <div className="list-grid-2">
+                {(["consumer", "seller"] as const).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    className={`filter-chip ${regRole === r ? "active" : ""}`}
+                    style={{ justifyContent: "center", height: 38 }}
+                    onClick={() => setRegRole(r)}
+                  >
+                    {r === "consumer" ? "Consumer" : "Seller"}
+                  </button>
+                ))}
+              </div>
+              <input
+                className="ex-input"
+                required
+                placeholder={regRole === "seller" ? "Owner name" : "Full name"}
+                value={regName}
+                onChange={(e) => setRegName(e.target.value)}
+              />
+              {regRole === "seller" && (
+                <>
+                  <input
+                    className="ex-input"
+                    required
+                    placeholder="Business / store name"
+                    value={regBizName}
+                    onChange={(e) => setRegBizName(e.target.value)}
+                  />
+                  <input
+                    className="ex-input"
+                    required
+                    placeholder="Business address"
+                    value={regBizAddr}
+                    onChange={(e) => setRegBizAddr(e.target.value)}
+                  />
+                </>
+              )}
+              <input
+                className="ex-input"
+                type="email"
+                required
+                placeholder="Email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+              />
+              <input
+                className="ex-input"
+                type="password"
+                required
+                minLength={8}
+                placeholder="Password (min 8 chars)"
+                value={authPass}
+                onChange={(e) => setAuthPass(e.target.value)}
+              />
+              <button type="submit" className="btn-primary btn-lg btn-full">
+                Create {regRole} account
+              </button>
+              <button type="button" className="btn-text btn-full" onClick={() => setShowAuth(false)}>
+                Cancel
+              </button>
+            </form>
+          )}
+
+          {authTab === "verify" && (
+            <form
+              className="stack-sm"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  await api.verifyEmail(authEmail, authOtp);
+                  flash("Email verified.");
+                  setAuthTab("login");
+                } catch (err) {
+                  flash((err as Error).message, true);
+                }
+              }}
+            >
+              {devOtpHint && <p className="type-label-medium accent-text">Dev OTP: {devOtpHint}</p>}
+              <input
+                className="ex-input"
+                required
+                placeholder="6-digit OTP code"
+                value={authOtp}
+                onChange={(e) => setAuthOtp(e.target.value)}
+              />
+              <button type="submit" className="btn-primary btn-full">Verify email</button>
+              <button type="button" className="btn-text btn-full" onClick={() => setAuthTab("login")}>
+                Back to sign in
+              </button>
+            </form>
+          )}
+
+          {authTab === "forgot" && (
+            <form
+              className="stack-sm"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  if (!authOtp) {
+                    const res = await api.forgotPassword(authEmail);
+                    setDevOtpHint(res.dev_otp || null);
+                    flash(res.message);
+                  } else {
+                    const res = await api.resetPassword(authEmail, authOtp, authNewPass);
+                    flash(res.message);
+                    setAuthOtp("");
+                    setAuthNewPass("");
+                    setAuthTab("login");
+                  }
+                } catch (err) {
+                  flash((err as Error).message, true);
+                }
+              }}
+            >
+              <input
+                className="ex-input"
+                type="email"
+                required
+                placeholder="Account email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+              />
+              {devOtpHint && <p className="type-label-medium accent-text">Dev OTP: {devOtpHint}</p>}
+              <input
+                className="ex-input"
+                placeholder="Reset code (leave blank to send code)"
+                value={authOtp}
+                onChange={(e) => setAuthOtp(e.target.value)}
+              />
+              {authOtp && (
+                <input
+                  className="ex-input"
+                  type="password"
+                  required
+                  minLength={8}
+                  placeholder="New password"
+                  value={authNewPass}
+                  onChange={(e) => setAuthNewPass(e.target.value)}
+                />
+              )}
+              <button type="submit" className="btn-primary btn-full">
+                {authOtp ? "Reset password" : "Send reset code"}
+              </button>
+              <button type="button" className="btn-text btn-full" onClick={() => setAuthTab("login")}>
+                Back to sign in
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    ) : null;
+
+  if (view === "landing" && !role) {
+    return (
+      <>
+        <LandingView
+          isDarkActive={isDarkActive}
+          onToggleTheme={cycleQuickTheme}
+          onOpenSignIn={() => {
+            setAuthTab("login");
+            setShowAuth(true);
+          }}
+          onOpenRegister={() => {
+            setAuthTab("register");
+            setShowAuth(true);
+          }}
+          onBrowseDeals={() => setView("deals")}
+        />
+        {renderAuthModal()}
+      </>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -1298,6 +1699,21 @@ export default function App() {
             </section>
           )}
 
+          {/* CONSUMER SCAN (Barcode Lookup + OCR) */}
+          {view === "consumer-scan" && (
+            <ScanProductView
+              mode="consumer"
+              categories={categories}
+              onSaved={(msg) => {
+                flash(msg);
+                loadConsumerProducts();
+                loadConsumerDashboard();
+                setView("consumer-products");
+              }}
+              onError={(msg) => flash(msg, true)}
+            />
+          )}
+
           {/* CONSUMER PRODUCTS CRUD (mirrors MyProductsScreen) */}
           {view === "consumer-products" && (
             <section className="stack-md">
@@ -1386,6 +1802,14 @@ export default function App() {
                         </div>
                       </div>
                       <div className="deal-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm flex-1"
+                          onClick={() => setEditingProduct(prod)}
+                        >
+                          <IconEdit size={14} />
+                          Edit
+                        </button>
                         <button
                           type="button"
                           className="btn-secondary btn-sm flex-1"
@@ -1855,9 +2279,17 @@ export default function App() {
                     <IconSearch size={18} />
                   </span>
                 </div>
-                <button type="button" className="btn-secondary" onClick={loadSellerData}>
-                  <IconRefresh size={16} />
-                  Refresh
+                <button type="button" className="btn-primary" onClick={() => setShowAddInventory(true)}>
+                  <IconAdd size={16} />
+                  Add inventory
+                </button>
+                <button type="button" className="btn-secondary" onClick={() => setView("seller-scan")}>
+                  <IconScanner size={16} />
+                  Scan
+                </button>
+                <button type="button" className="btn-secondary" onClick={() => setView("seller-import")}>
+                  <IconUpload size={16} />
+                  CSV
                 </button>
               </div>
               {sellerInventory.length === 0 ? (
@@ -1867,13 +2299,23 @@ export default function App() {
                   </div>
                   <h3 className="type-title-medium">No inventory yet</h3>
                   <p className="state-subtitle">
-                    Add products with batch-level expiry dates on Android or via API to track stock accurately.
+                    Add products with batch-level expiry dates to track stock accurately across web and Android.
                   </p>
+                  <div className="row" style={{ gap: 8, marginTop: 12 }}>
+                    <button type="button" className="btn-primary" onClick={() => setShowAddInventory(true)}>
+                      <IconAdd size={16} />
+                      Add inventory
+                    </button>
+                    <button type="button" className="btn-secondary" onClick={() => setView("seller-scan")}>
+                      <IconScanner size={16} />
+                      Scan product
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="list-grid">
                   {sellerInventory.map((item) => (
-                    <div key={item.id} className="ex-card">
+                    <div key={item.id} className="ex-card ex-card-interactive" onClick={() => void openInventoryDetail(item.id)}>
                       <div className="row-between">
                         <strong className="type-title-medium truncate">{item.name}</strong>
                         <span className="status-pill status-neutral">
@@ -1889,12 +2331,70 @@ export default function App() {
                           Earliest expiry: {item.earliest_expiry_date}
                         </p>
                       )}
+                      <div className="deal-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm flex-1"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void openInventoryDetail(item.id);
+                          }}
+                        >
+                          Manage batches
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 34, height: 34, color: "var(--md-error)" }}
+                          aria-label={`Delete ${item.name}`}
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            try {
+                              await api.deleteInventory(item.id);
+                              flash(`Deleted "${item.name}".`);
+                              loadSellerData();
+                            } catch (err) {
+                              flash((err as Error).message, true);
+                            }
+                          }}
+                        >
+                          <IconTrash size={16} />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
               )}
             </section>
           )}
+
+          {/* SELLER EXPIRY MONITORING BUCKETS */}
+          {view === "seller-expiry" && (
+            <SellerExpiryBucketsView
+              onFlash={flash}
+              onCreateDealForBatch={handleCreateDealFromBatch}
+            />
+          )}
+
+          {/* SELLER SCAN (Barcode Lookup + OCR) */}
+          {view === "seller-scan" && (
+            <ScanProductView
+              mode="seller"
+              categories={categories}
+              onSaved={(msg) => {
+                flash(msg);
+                loadSellerData();
+                setView("seller-inventory");
+              }}
+              onError={(msg) => flash(msg, true)}
+            />
+          )}
+
+          {/* SELLER CSV BULK IMPORT */}
+          {view === "seller-import" && <SellerBulkImportView onFlash={flash} />}
+
+          {/* SELLER STOCK MOVEMENT ACTIVITY LOG */}
+          {view === "seller-activity" && <SellerActivityView onFlash={flash} />}
 
           {/* ADMIN DASHBOARD (mirrors AdminDashboardScreen) */}
           {view === "admin-dashboard" && (
@@ -1949,7 +2449,7 @@ export default function App() {
 
                   {adminUsers.length > 0 && (
                     <div className="stack-sm">
-                      <h2 className="type-title-medium">Users ({adminUsers.length})</h2>
+                      <h2 className="type-title-medium">Accounts &amp; Seller Verification ({adminUsers.length})</h2>
                       <div className="table-wrap">
                         <table>
                           <thead>
@@ -1958,15 +2458,60 @@ export default function App() {
                               <th>Role</th>
                               <th>Status</th>
                               <th>Verification</th>
+                              <th>Actions</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {adminUsers.slice(0, 20).map((u) => (
+                            {adminUsers.slice(0, 30).map((u) => (
                               <tr key={u.id}>
                                 <td>{u.email}</td>
                                 <td style={{ textTransform: "capitalize" }}>{u.role}</td>
                                 <td>{u.status}</td>
                                 <td>{u.verification_status || "—"}</td>
+                                <td>
+                                  <div className="row" style={{ gap: 6 }}>
+                                    {u.role === "seller" && u.verification_status === "pending" && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="btn-secondary btn-sm"
+                                          onClick={async () => {
+                                            await api.verifySeller(u.id, "approved");
+                                            flash(`Approved seller ${u.email}.`);
+                                            loadAdminData();
+                                          }}
+                                        >
+                                          Approve
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn-danger btn-sm"
+                                          onClick={async () => {
+                                            await api.verifySeller(u.id, "rejected");
+                                            flash(`Rejected seller ${u.email}.`);
+                                            loadAdminData();
+                                          }}
+                                        >
+                                          Reject
+                                        </button>
+                                      </>
+                                    )}
+                                    {u.role !== "admin" && (
+                                      <button
+                                        type="button"
+                                        className="btn-secondary btn-sm"
+                                        onClick={async () => {
+                                          const next = u.status === "suspended" ? "active" : "suspended";
+                                          await api.updateUserStatus(u.id, next);
+                                          flash(`Updated ${u.email} to ${next}.`);
+                                          loadAdminData();
+                                        }}
+                                      >
+                                        {u.status === "suspended" ? "Activate" : "Suspend"}
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
                               </tr>
                             ))}
                           </tbody>
@@ -1986,6 +2531,32 @@ export default function App() {
                               <span className="status-pill status-soon">{r.status}</span>
                             </div>
                             <p className="type-body-small">{r.reason}{r.details ? ` — ${r.details}` : ""}</p>
+                            {r.status === "open" && (
+                              <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                                <button
+                                  type="button"
+                                  className="btn-secondary btn-sm"
+                                  onClick={async () => {
+                                    await api.resolveReport(r.id, false);
+                                    flash("Report dismissed.");
+                                    loadAdminData();
+                                  }}
+                                >
+                                  Dismiss
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-danger btn-sm"
+                                  onClick={async () => {
+                                    await api.resolveReport(r.id, true);
+                                    flash("Deal removed & report resolved.");
+                                    loadAdminData();
+                                  }}
+                                >
+                                  Remove deal
+                                </button>
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -2640,6 +3211,8 @@ export default function App() {
                 </div>
               </div>
 
+              {role === "seller" && <SellerProfileEditor onFlash={flash} />}
+
               <div className="ex-card">
                 <h3 className="type-title-medium">Appearance</h3>
                 <div className="chip-row chip-row-wrap">
@@ -2970,54 +3543,153 @@ export default function App() {
         </div>
       )}
 
-      {/* Sign In Modal (mirrors Android LoginScreen.kt) */}
-      {showAuth && (
-        <div className="modal-backdrop" onClick={() => setShowAuth(false)}>
-          <form className="modal-panel" onClick={(e) => e.stopPropagation()} onSubmit={handleLogin}>
+      {renderAuthModal()}
+
+      {/* Edit Consumer Product Modal */}
+      {editingProduct && (
+        <div className="modal-backdrop" onClick={() => setEditingProduct(null)}>
+          <form
+            className="modal-panel"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await api.updateConsumerProduct(editingProduct.id, {
+                  name: editingProduct.name,
+                  brand: editingProduct.brand || null,
+                  expiry_date: editingProduct.expiry_date,
+                  quantity: Math.max(0.01, Number(editingProduct.quantity) || 1),
+                  unit: editingProduct.unit,
+                  storage_location: editingProduct.storage_location || null,
+                  barcode: editingProduct.barcode || null,
+                  notes: editingProduct.notes || null,
+                });
+                flash(`Updated "${editingProduct.name}".`);
+                setEditingProduct(null);
+                loadConsumerProducts();
+                loadConsumerDashboard();
+              } catch (err) {
+                flash((err as Error).message, true);
+              }
+            }}
+          >
             <div className="sheet-handle" />
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, textAlign: "center", paddingTop: 4 }}>
-              <div className="brand-mark brand-mark-lg">
-                <IconInventory size={30} />
+            <div className="row-between">
+              <h2 className="type-title-large">Edit product</h2>
+              <button type="button" className="icon-btn" onClick={() => setEditingProduct(null)}>
+                <IconClose size={20} />
+              </button>
+            </div>
+            <div className="field-group">
+              <label className="field-label">Product name</label>
+              <input className="ex-input" required value={editingProduct.name} onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })} />
+            </div>
+            <div className="list-grid-2">
+              <div className="field-group">
+                <label className="field-label">Brand</label>
+                <input className="ex-input" value={editingProduct.brand || ""} onChange={(e) => setEditingProduct({ ...editingProduct, brand: e.target.value })} />
               </div>
-              <h2 className="type-headline-medium" style={{ marginTop: 4 }}>
-                ExpiryX
-              </h2>
-              <p className="type-body-small" style={{ maxWidth: 320 }}>
-                Use the same account as the ExpiryX Android app to keep your profiles and data in sync.
-              </p>
+              <div className="field-group">
+                <label className="field-label">Expiry date</label>
+                <input className="ex-input" type="date" required value={editingProduct.expiry_date} onChange={(e) => setEditingProduct({ ...editingProduct, expiry_date: e.target.value })} />
+              </div>
+            </div>
+            <div className="list-grid-2">
+              <div className="field-group">
+                <label className="field-label">Quantity</label>
+                <input className="ex-input" type="number" min="0.01" step="any" required value={editingProduct.quantity} onChange={(e) => setEditingProduct({ ...editingProduct, quantity: e.target.value })} />
+              </div>
+              <div className="field-group">
+                <label className="field-label">Unit</label>
+                <input className="ex-input" value={editingProduct.unit} onChange={(e) => setEditingProduct({ ...editingProduct, unit: e.target.value })} />
+              </div>
+            </div>
+            <div className="list-grid-2">
+              <div className="field-group">
+                <label className="field-label">Storage location</label>
+                <input className="ex-input" value={editingProduct.storage_location || ""} onChange={(e) => setEditingProduct({ ...editingProduct, storage_location: e.target.value })} />
+              </div>
+              <div className="field-group">
+                <label className="field-label">Barcode</label>
+                <input className="ex-input" value={editingProduct.barcode || ""} onChange={(e) => setEditingProduct({ ...editingProduct, barcode: e.target.value })} />
+              </div>
             </div>
             <div className="field-group">
-              <label className="field-label" htmlFor="auth-email">Email</label>
-              <input
-                id="auth-email"
-                className="ex-input"
-                type="email"
-                required
-                placeholder="you@example.com"
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-              />
+              <label className="field-label">Notes</label>
+              <textarea className="ex-input textarea-field" value={editingProduct.notes || ""} onChange={(e) => setEditingProduct({ ...editingProduct, notes: e.target.value })} />
             </div>
-            <div className="field-group">
-              <label className="field-label" htmlFor="auth-password">Password</label>
-              <input
-                id="auth-password"
-                className="ex-input"
-                type="password"
-                required
-                placeholder="Password"
-                value={authPass}
-                onChange={(e) => setAuthPass(e.target.value)}
-              />
+            <div className="row" style={{ gap: 10 }}>
+              <button type="button" className="btn-secondary flex-1" onClick={() => setEditingProduct(null)}>Cancel</button>
+              <button type="submit" className="btn-primary flex-1">Save changes</button>
             </div>
-            <button type="submit" className="btn-primary btn-lg btn-full">
-              Sign in with email
-            </button>
-            <button type="button" className="btn-text btn-full" onClick={() => setShowAuth(false)}>
-              Cancel
-            </button>
           </form>
         </div>
+      )}
+
+      {/* Add Seller Inventory Modal */}
+      {showAddInventory && (
+        <div className="modal-backdrop" onClick={() => setShowAddInventory(false)}>
+          <form
+            className="modal-panel"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await api.createInventory({
+                  name: newInvName.trim(),
+                  unit: "unit",
+                  initial_batch_number: newInvBatch.trim() || "B-001",
+                  initial_expiry_date: newInvExpiry,
+                  initial_quantity: Math.max(0.01, Number(newInvQty) || 1),
+                  initial_purchase_price: 0,
+                  initial_selling_price: Math.max(0.01, Number(newInvSellPrice) || 1),
+                });
+                flash(`Added "${newInvName.trim()}" to store inventory.`);
+                setNewInvName("");
+                setNewInvBatch("B-001");
+                setNewInvExpiry("");
+                setNewInvQty("10");
+                setNewInvSellPrice("");
+                setShowAddInventory(false);
+                loadSellerData();
+              } catch (err) {
+                flash((err as Error).message, true);
+              }
+            }}
+          >
+            <div className="sheet-handle" />
+            <div className="row-between">
+              <h2 className="type-title-large">Add inventory item</h2>
+              <button type="button" className="icon-btn" onClick={() => setShowAddInventory(false)}>
+                <IconClose size={20} />
+              </button>
+            </div>
+            <input className="ex-input" required placeholder="Product name *" value={newInvName} onChange={(e) => setNewInvName(e.target.value)} />
+            <div className="list-grid-2">
+              <input className="ex-input" required placeholder="Batch number *" value={newInvBatch} onChange={(e) => setNewInvBatch(e.target.value)} />
+              <input className="ex-input" required type="date" value={newInvExpiry} onChange={(e) => setNewInvExpiry(e.target.value)} />
+            </div>
+            <div className="list-grid-2">
+              <input className="ex-input" required type="number" min="0.01" step="any" placeholder="Quantity *" value={newInvQty} onChange={(e) => setNewInvQty(e.target.value)} />
+              <input className="ex-input" required type="number" min="0.01" step="any" placeholder="Selling price *" value={newInvSellPrice} onChange={(e) => setNewInvSellPrice(e.target.value)} />
+            </div>
+            <div className="row" style={{ gap: 10 }}>
+              <button type="button" className="btn-secondary flex-1" onClick={() => setShowAddInventory(false)}>Cancel</button>
+              <button type="submit" className="btn-primary flex-1">Save inventory</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Seller Inventory Detail & Batch Manager Modal */}
+      {selectedInventory && (
+        <InventoryDetailModal
+          inventory={selectedInventory}
+          onClose={() => setSelectedInventory(null)}
+          onReload={(id) => void openInventoryDetail(id)}
+          onFlash={flash}
+          onCreateDealForBatch={handleCreateDealFromBatch}
+        />
       )}
 
       {/* Profile Picker Modal (mirrors Android ProfileSelectorScreen.kt) */}

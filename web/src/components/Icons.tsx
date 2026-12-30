@@ -370,3 +370,66 @@ export function IconChevronRight(props: IconProps) {
     </Base>
   );
 }
+
+/* Matches Icons.Outlined.QrCodeScanner */
+export function IconScanner(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+      <path d="M7 12h10" />
+    </Base>
+  );
+}
+
+/* Matches Icons.Outlined.UploadFile */
+export function IconUpload(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <path d="m17 8-5-5-5 5" />
+      <path d="M12 3v12" />
+    </Base>
+  );
+}
+
+/* Matches Icons.Outlined.Schedule */
+export function IconClock(props: IconProps) {
+  return (
+    <Base {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </Base>
+  );
+}
+
+/* Matches Icons.Outlined.Edit */
+export function IconEdit(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+    </Base>
+  );
+}
+
+/* Matches Icons.Outlined.History */
+export function IconHistory(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l3 2" />
+    </Base>
+  );
+}
+
+/* Matches Icons.Outlined.WarningAmber */
+export function IconWarning(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="m10.29 3.86-8.4 14.5A2 2 0 0 0 3.62 21h16.76a2 2 0 0 0 1.73-2.64l-8.4-14.5a2 2 0 0 0-3.42 0Z" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </Base>
+  );
+}

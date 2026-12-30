@@ -3,22 +3,31 @@ import type {
   AdminPlatformStats,
   AdminUserItem,
   AuthStateResponse,
+  BulkInventoryResponse,
   Category,
   ConsumerAnalytics,
   ConsumerDashboard,
   ConsumerPreference,
   ConsumerProduct,
   Deal,
+  InventoryActivityItem,
+  InventoryBatchItem,
+  InventoryDetailItem,
   NearbyShop,
   NotificationItem,
   NotificationPreference,
+  OrderItem,
   PaginatedResponse,
   PersonalizedDeals,
   ProductReportItem,
+  RecognitionBarcodeResult,
+  RecognitionResult,
   SellerAnalytics,
   SellerDashboard,
+  SellerExpiryBuckets,
   SellerIntelligenceDashboard,
   SellerInventoryItem,
+  SellerProfileSelf,
   UserProfile,
 } from "./types";
 
@@ -269,11 +278,16 @@ export const api = {
   },
   createConsumerProduct: (payload: {
     name: string;
+    brand?: string;
+    category_name?: string;
+    purchase_date?: string;
     expiry_date: string;
     quantity: number;
     unit?: string;
     storage_location?: string;
-    category_name?: string;
+    estimated_value?: string;
+    barcode?: string;
+    notes?: string;
   }) =>
     apiFetch<ConsumerProduct>("/consumer/products", {
       method: "POST",
@@ -283,9 +297,16 @@ export const api = {
     id: string,
     payload: {
       name?: string;
+      brand?: string | null;
+      category_name?: string;
+      purchase_date?: string | null;
       expiry_date?: string;
       quantity?: number;
+      unit?: string;
       storage_location?: string | null;
+      estimated_value?: string | null;
+      barcode?: string | null;
+      notes?: string | null;
       outcome?: "consumed" | "expired_discarded";
     }
   ) =>
@@ -321,4 +342,170 @@ export const api = {
   getAdminStats: () => apiFetch<AdminPlatformStats>("/admin/stats"),
   listAdminUsers: () => apiFetch<AdminUserItem[]>("/admin/users"),
   listAdminReports: () => apiFetch<ProductReportItem[]>("/admin/reports"),
+  verifySeller: (sellerUserId: string, status: "approved" | "rejected") =>
+    apiFetch<AdminUserItem>(`/admin/sellers/${sellerUserId}/verification`, {
+      method: "PUT",
+      body: JSON.stringify({ status }),
+    }),
+  updateUserStatus: (userId: string, status: "active" | "suspended") =>
+    apiFetch<AdminUserItem>(`/admin/users/${userId}/status`, {
+      method: "PUT",
+      body: JSON.stringify({ status }),
+    }),
+  resolveReport: (reportId: string, removeDeal: boolean) =>
+    apiFetch<ProductReportItem>(`/admin/reports/${reportId}`, {
+      method: "PUT",
+      body: JSON.stringify({ status: "resolved", remove_deal: removeDeal, admin_notes: "Reviewed by admin" }),
+    }),
+  register: (payload: {
+    role: "consumer" | "seller";
+    email: string;
+    password: string;
+    full_name?: string;
+    phone?: string;
+    business_name?: string;
+    owner_name?: string;
+    business_category?: string;
+    business_address?: string;
+  }) =>
+    apiFetch<{
+      access_token: string;
+      refresh_token: string;
+      dev_otp?: string | null;
+      user: { id: string; email: string; role: string; display_name?: string };
+    }>("/auth/register", { method: "POST", body: JSON.stringify(payload) }),
+  verifyEmail: (email: string, otp: string) =>
+    apiFetch<{ id: string; email: string; email_verified: boolean }>("/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ email, otp }),
+    }),
+  forgotPassword: (email: string) =>
+    apiFetch<{ message: string; dev_otp?: string | null }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (email: string, otp: string, new_password: string) =>
+    apiFetch<{ message: string }>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ email, otp, new_password }),
+    }),
+  recognizeImageOcr: async (file: File): Promise<RecognitionResult> => {
+    const token = getStoredToken();
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${BASE_URL}/recognition/ocr`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body?.error?.message || body?.detail || `OCR failed (${res.status})`);
+    }
+    return (await res.json()) as RecognitionResult;
+  },
+  recognitionBarcodeLookup: (barcode: string, mode: "consumer" | "seller") =>
+    apiFetch<RecognitionBarcodeResult>("/recognition/barcode-lookup", {
+      method: "POST",
+      body: JSON.stringify({ barcode, mode }),
+    }),
+  getInventoryDetail: (id: string) => apiFetch<InventoryDetailItem>(`/seller/inventory/${id}`),
+  createInventory: (payload: {
+    name: string;
+    brand?: string;
+    category_name?: string;
+    sku?: string;
+    barcode?: string;
+    unit?: string;
+    initial_batch_number?: string;
+    initial_expiry_date?: string;
+    initial_manufacturing_date?: string;
+    initial_quantity?: number;
+    initial_purchase_price?: number;
+    initial_selling_price?: number;
+  }) =>
+    apiFetch<InventoryDetailItem>("/seller/inventory", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateInventory: (
+    id: string,
+    payload: {
+      name?: string;
+      brand?: string | null;
+      category_name?: string;
+      sku?: string | null;
+      barcode?: string | null;
+      unit?: string;
+      low_stock_threshold?: number;
+    }
+  ) =>
+    apiFetch<InventoryDetailItem>(`/seller/inventory/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteInventory: (id: string) =>
+    apiFetch<{ message: string }>(`/seller/inventory/${id}`, { method: "DELETE" }),
+  createBatch: (payload: {
+    inventory_id: string;
+    batch_number: string;
+    manufacturing_date?: string;
+    expiry_date: string;
+    quantity: number;
+    purchase_price: number;
+    selling_price: number;
+  }) =>
+    apiFetch<InventoryBatchItem>("/seller/batches", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  applyBatchAction: (batchId: string, action: "sold" | "damaged" | "removed_expired" | "restock", quantity: number) =>
+    apiFetch<InventoryBatchItem>(`/seller/batches/${batchId}/action`, {
+      method: "POST",
+      body: JSON.stringify({ action, quantity }),
+    }),
+  getSellerExpiryBuckets: () => apiFetch<SellerExpiryBuckets>("/seller/expiry"),
+  importInventoryCsv: async (file: File): Promise<BulkInventoryResponse> => {
+    const token = getStoredToken();
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${BASE_URL}/seller/inventory/import-csv`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body?.error?.message || body?.detail || `CSV import failed (${res.status})`);
+    }
+    return (await res.json()) as BulkInventoryResponse;
+  },
+  getCsvTemplateUrl: () => `${BASE_URL}/seller/inventory/csv-template`,
+  getSellerActivity: () =>
+    apiFetch<PaginatedResponse<InventoryActivityItem>>("/seller/activity?page_size=50"),
+  getSellerProfile: () => apiFetch<SellerProfileSelf>("/seller/profile"),
+  updateSellerProfile: (payload: {
+    business_name?: string;
+    owner_name?: string;
+    phone?: string;
+    business_category?: string;
+    business_address?: string;
+  }) =>
+    apiFetch<SellerProfileSelf>("/seller/profile", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteSellerDeal: (dealId: string) =>
+    apiFetch<{ message: string }>(`/seller/deals/${dealId}`, { method: "DELETE" }),
+  cleanupExpiredDeals: () =>
+    apiFetch<{ removed_count: number; message: string }>("/seller/deals/cleanup-expired", {
+      method: "POST",
+    }),
+  getConsumerOrders: () => apiFetch<OrderItem[]>("/orders/consumer"),
+  getSellerOrders: () => apiFetch<OrderItem[]>("/orders/seller"),
+  updateOrderStatus: (orderId: string, status: string) =>
+    apiFetch<OrderItem>(`/orders/${orderId}/status`, {
+      method: "PUT",
+      body: JSON.stringify({ status }),
+    }),
 };

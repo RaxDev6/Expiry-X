@@ -437,6 +437,120 @@ export interface PaginatedResponse<T> {
   total_pages: number;
 }
 
+export interface InventoryBatchItem {
+  id: string;
+  inventory_id: string;
+  inventory_name?: string | null;
+  batch_number: string;
+  manufacturing_date?: string | null;
+  expiry_date: string;
+  initial_quantity: string;
+  quantity: string;
+  sold_quantity: string;
+  damaged_quantity: string;
+  removed_quantity: string;
+  purchase_price: string;
+  selling_price: string;
+  minimum_selling_price?: string | null;
+  stock_status: string;
+  days_until_expiry: number;
+  expiry_status: ExpiryStatus;
+}
+
+export interface InventoryDetailItem extends SellerInventoryItem {
+  description?: string | null;
+  batches: InventoryBatchItem[];
+}
+
+export interface SellerExpiryBuckets {
+  expired: InventoryBatchItem[];
+  expiring_today: InventoryBatchItem[];
+  within_3_days: InventoryBatchItem[];
+  within_7_days: InventoryBatchItem[];
+  within_30_days: InventoryBatchItem[];
+}
+
+export interface BulkInventoryResponse {
+  created_count: number;
+  skipped_count: number;
+  errors: { row: number; name?: string | null; reason: string }[];
+}
+
+export interface SellerProfileSelf {
+  user_id: string;
+  email: string;
+  business_name: string;
+  owner_name: string;
+  business_category: string;
+  business_address: string;
+  description?: string | null;
+  phone?: string | null;
+  logo_url?: string | null;
+  verification_status: string;
+}
+
+export interface RecognitionDateCandidate {
+  parsed_date: string;
+  raw_token: string;
+  role: "expiry" | "best_before" | "manufacturing" | "unlabeled";
+  source_label?: string | null;
+  confidence: "high" | "medium" | "low" | "none";
+  confidence_score: number;
+}
+
+export interface RecognitionResult {
+  engine: string;
+  ocr_available: boolean;
+  product_name?: string | null;
+  product_name_confidence: "high" | "medium" | "low" | "none";
+  brand?: string | null;
+  brand_confidence: "high" | "medium" | "low" | "none";
+  category_name?: string | null;
+  mrp?: string | null;
+  manufacturing_date?: string | null;
+  manufacturing_date_source?: string | null;
+  manufacturing_confidence: "high" | "medium" | "low" | "none";
+  expiry_date?: string | null;
+  expiry_date_source?: string | null;
+  expiry_confidence: "high" | "medium" | "low" | "none";
+  best_before_date?: string | null;
+  batch_number?: string | null;
+  is_already_expired: boolean;
+  date_conflict_warning?: string | null;
+  unlabeled_date_candidates: RecognitionDateCandidate[];
+  warnings: string[];
+  raw_text: string;
+}
+
+export interface RecognitionBarcodeResult {
+  found: boolean;
+  barcode: string;
+  normalized_barcode: string;
+  format_hint?: string | null;
+  name?: string | null;
+  brand?: string | null;
+  category_name?: string | null;
+  default_unit?: string | null;
+  source: string;
+  existing_record_id?: string | null;
+  existing_record_name?: string | null;
+  existing_batches: string[];
+  duplicate_found: boolean;
+  warnings: string[];
+}
+
+export interface OrderItem {
+  id: string;
+  item_name: string;
+  quantity: string;
+  unit_price: string;
+  total_price: string;
+  status: string;
+  consumer_name?: string | null;
+  seller_name?: string | null;
+  fulfillment_type: string;
+}
+
 export type RealtimeConnectionState =
   | "disconnected"
   | "connecting"
