@@ -31,6 +31,7 @@ fun SellerDashboardScreen(
     onOpenAnalytics: () -> Unit,
     onOpenOrders: () -> Unit,
     onAddInventory: () -> Unit,
+    onScanInventory: () -> Unit = {},
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -41,6 +42,7 @@ fun SellerDashboardScreen(
             TopAppBar(
                 title = { Text(state.dashboard?.businessName ?: "Seller Dashboard") },
                 actions = {
+                    IconButton(onClick = onScanInventory) { Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan inventory") }
                     IconButton(onClick = onOpenOrders) { Icon(Icons.Outlined.ReceiptLong, contentDescription = "Orders") }
                     IconButton(onClick = onOpenAnalytics) { Icon(Icons.Outlined.Analytics, contentDescription = "Analytics") }
                 }
@@ -119,6 +121,7 @@ fun SellerDashboardScreen(
 fun SellerInventoryScreen(
     onAddInventory: () -> Unit,
     onOpenInventory: (String) -> Unit,
+    onScanInventory: () -> Unit = {},
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -126,7 +129,16 @@ fun SellerInventoryScreen(
     LaunchedEffect(Unit) { viewModel.loadInventory() }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Inventory") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Inventory") },
+                actions = {
+                    IconButton(onClick = onScanInventory) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan product")
+                    }
+                }
+            )
+        },
         floatingActionButton = {
             FloatingActionButton(onClick = onAddInventory, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
                 Icon(Icons.Outlined.Add, contentDescription = "Add product")
@@ -184,6 +196,7 @@ fun SellerInventoryScreen(
 @Composable
 fun AddInventoryScreen(
     onBack: () -> Unit,
+    onScanInventory: () -> Unit = {},
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -212,6 +225,11 @@ fun AddInventoryScreen(
                 title = { Text("Add inventory item") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") }
+                },
+                actions = {
+                    IconButton(onClick = onScanInventory) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan label")
+                    }
                 }
             )
         }
@@ -278,6 +296,7 @@ fun InventoryDetailScreen(
     onBack: () -> Unit,
     onAddBatch: (String) -> Unit,
     onCreateDeal: (String) -> Unit,
+    onScanBatch: (String) -> Unit = {},
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -291,6 +310,9 @@ fun InventoryDetailScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
+                    IconButton(onClick = { onScanBatch(inventoryId) }) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan batch")
+                    }
                     IconButton(onClick = { onAddBatch(inventoryId) }) {
                         Icon(Icons.Outlined.Add, contentDescription = "Add batch")
                     }
@@ -354,6 +376,7 @@ fun InventoryDetailScreen(
 fun AddBatchScreen(
     inventoryId: String,
     onBack: () -> Unit,
+    onScanBatch: (String) -> Unit = {},
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -376,7 +399,12 @@ fun AddBatchScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Add batch") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") } }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") } },
+                actions = {
+                    IconButton(onClick = { onScanBatch(inventoryId) }) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan batch label")
+                    }
+                }
             )
         }
     ) { padding ->

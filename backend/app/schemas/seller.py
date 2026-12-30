@@ -80,6 +80,7 @@ class InventoryCreateRequest(BaseModel):
     initial_quantity: Decimal | None = Field(default=None, gt=0)
     initial_purchase_price: Decimal | None = Field(default=None, ge=0)
     initial_selling_price: Decimal | None = Field(default=None, gt=0)
+    allow_duplicate_barcode: bool = False
 
 
 class InventoryUpdateRequest(BaseModel):
@@ -272,3 +273,19 @@ class ReportCreateRequest(BaseModel):
     deal_id: str
     reason: str = Field(min_length=3, max_length=120)
     details: str | None = Field(default=None, max_length=1000)
+
+
+class SellerBarcodeLookupResponse(BaseModel):
+    found: bool
+    barcode: str
+    source: str = "none"  # seller_inventory | internal_catalog | none
+    existing_inventory_id: str | None = None
+    existing_inventory_name: str | None = None
+    existing_batch_count: int = 0
+    existing_batches: list[str] = []
+    name: str | None = None
+    brand: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    default_unit: str | None = None
+    image_url: str | None = None

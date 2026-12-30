@@ -6,7 +6,7 @@ import math
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import AppException, NotFoundException
+from app.core.exceptions import AppException, ConflictException, NotFoundException
 from app.models.catalog import Product, ProductCategory
 from app.models.consumer import ConsumerProduct
 from app.models.enums import ConsumerProductOutcome, ExpiryStatus
@@ -17,6 +17,7 @@ from app.schemas.consumer import (
     CategoryCountPoint,
     ConsumerAnalyticsResponse,
     ConsumerDashboardResponse,
+    ConsumerDuplicateCheckResponse,
     ConsumerProductCreateRequest,
     ConsumerProductResponse,
     ConsumerProductUpdateRequest,
@@ -200,17 +201,83 @@ def get_product(db: Session, user: User, product_id: str) -> ConsumerProductResp
     return _to_response(item, user.timezone)
 
 
+def check_duplicate_product(
+    db: Session,
+    user: User,
+    *,
+    barcode: str | None = None,
+    expiry_date=None,
+    name: str | None = None,
+) -> ConsumerDuplicateCheckResponse:
+    clean_barcode = barcode.strip() if barcode else None
+    if clean_barcode and expiry_date is not None:
+        existing = db.scalar(
+            select(ConsumerProduct).where(
+                ConsumerProduct.consumer_user_id == user.id,
+                ConsumerProduct.outcome == ConsumerProductOutcome.ACTIVE,
+                ConsumerProduct.barcode == clean_barcode,
+                ConsumerProduct.expiry_date == expiry_date,
+            )
+        )
+        if existing:
+            return ConsumerDuplicateCheckResponse(
+                duplicate_found=True,
+                existing_product_id=existing.id,
+                existing_product_name=existing.name,
+                existing_expiry_date=existing.expiry_date,
+                existing_quantity=existing.quantity,
+                barcode=existing.barcode,
+                match_reason="barcode_and_expiry",
+            )
+    if name and expiry_date is not None:
+        clean_name = name.strip().lower()
+        existing = db.scalar(
+            select(ConsumerProduct).where(
+                ConsumerProduct.consumer_user_id == user.id,
+                ConsumerProduct.outcome == ConsumerProductOutcome.ACTIVE,
+                func.lower(ConsumerProduct.name) == clean_name,
+                ConsumerProduct.expiry_date == expiry_date,
+            )
+        )
+        if existing:
+            return ConsumerDuplicateCheckResponse(
+                duplicate_found=True,
+                existing_product_id=existing.id,
+                existing_product_name=existing.name,
+                existing_expiry_date=existing.expiry_date,
+                existing_quantity=existing.quantity,
+                barcode=existing.barcode,
+                match_reason="name_and_expiry",
+            )
+    return ConsumerDuplicateCheckResponse(duplicate_found=False, barcode=clean_barcode)
+
+
 def create_product(
     db: Session, user: User, payload: ConsumerProductCreateRequest
 ) -> ConsumerProductResponse:
     if payload.purchase_date and payload.expiry_date < payload.purchase_date:
         raise AppException("Expiry date cannot be earlier than purchase date", status_code=422)
 
+    barcode = payload.barcode.strip() if payload.barcode else None
+    if not payload.allow_duplicate and barcode:
+        dup = db.scalar(
+            select(ConsumerProduct).where(
+                ConsumerProduct.consumer_user_id == user.id,
+                ConsumerProduct.outcome == ConsumerProductOutcome.ACTIVE,
+                ConsumerProduct.barcode == barcode,
+                ConsumerProduct.expiry_date == payload.expiry_date,
+            )
+        )
+        if dup is not None:
+            raise ConflictException(
+                f"'{dup.name}' with barcode {barcode} and expiry {payload.expiry_date.isoformat()} is already tracked",
+                code="DUPLICATE_PRODUCT",
+            )
+
     cat_id = _resolve_category_id(db, payload.category_id, payload.category_name)
 
     # Maintain reusable catalog entry for barcode lookups if a barcode is supplied
     linked_product_id = None
-    barcode = payload.barcode.strip() if payload.barcode else None
     if barcode:
         existing_prod = db.scalar(select(Product).where(Product.barcode == barcode))
         if existing_prod:

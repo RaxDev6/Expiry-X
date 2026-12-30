@@ -6,6 +6,7 @@ from app.core.permissions import require_seller
 from app.models.user import User
 from app.schemas.seller import (
     SellerAnalyticsResponse,
+    SellerBarcodeLookupResponse,
     SellerDashboardResponse,
     SellerExpiryBucketsResponse,
     SellerSummaryResponse,
@@ -37,6 +38,15 @@ def get_analytics(
     db: Session = Depends(get_db),
 ) -> SellerAnalyticsResponse:
     return seller_service.get_analytics(db, user)
+
+
+@router.get("/seller/barcode/{barcode}", response_model=SellerBarcodeLookupResponse)
+def lookup_barcode(
+    barcode: str,
+    user: User = Depends(require_seller),
+    db: Session = Depends(get_db),
+) -> SellerBarcodeLookupResponse:
+    return seller_service.lookup_barcode(db, user, barcode)
 
 
 @router.get("/sellers/{seller_user_id}", response_model=SellerSummaryResponse)

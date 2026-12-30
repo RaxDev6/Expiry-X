@@ -72,6 +72,13 @@ interface ExpiryXApi {
     @GET("consumer/barcode/{barcode}")
     suspend fun lookupBarcode(@Path("barcode") barcode: String): BarcodeLookupDto
 
+    @GET("consumer/products/check-duplicate")
+    suspend fun checkConsumerDuplicate(
+        @Query("barcode") barcode: String? = null,
+        @Query("expiry_date") expiryDate: String? = null,
+        @Query("name") name: String? = null
+    ): ConsumerDuplicateCheckDto
+
     @GET("consumer/analytics")
     suspend fun getConsumerAnalytics(): ConsumerAnalyticsDto
 
@@ -124,6 +131,9 @@ interface ExpiryXApi {
     // Seller
     @GET("seller/dashboard")
     suspend fun getSellerDashboard(): SellerDashboardDto
+
+    @GET("seller/barcode/{barcode}")
+    suspend fun lookupSellerBarcode(@Path("barcode") barcode: String): SellerBarcodeLookupDto
 
     @GET("seller/inventory")
     suspend fun getSellerInventory(

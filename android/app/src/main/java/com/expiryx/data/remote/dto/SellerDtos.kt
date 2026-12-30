@@ -48,9 +48,11 @@ data class InventoryCreateRequest(
     val description: String? = null,
     @SerializedName("initial_batch_number") val initialBatchNumber: String? = null,
     @SerializedName("initial_expiry_date") val initialExpiryDate: String? = null,
+    @SerializedName("initial_manufacturing_date") val initialManufacturingDate: String? = null,
     @SerializedName("initial_quantity") val initialQuantity: String? = null,
     @SerializedName("initial_purchase_price") val initialPurchasePrice: String? = null,
-    @SerializedName("initial_selling_price") val initialSellingPrice: String? = null
+    @SerializedName("initial_selling_price") val initialSellingPrice: String? = null,
+    @SerializedName("allow_duplicate_barcode") val allowDuplicateBarcode: Boolean = false
 )
 
 data class BatchCreateRequest(
@@ -194,4 +196,20 @@ data class OrderDto(
 data class FavoriteToggleDto(
     @SerializedName("deal_id") val dealId: String,
     @SerializedName("is_favorite") val isFavorite: Boolean
+)
+
+data class SellerBarcodeLookupDto(
+    val found: Boolean,
+    val barcode: String,
+    val source: String = "none",
+    @SerializedName("existing_inventory_id") val existingInventoryId: String? = null,
+    @SerializedName("existing_inventory_name") val existingInventoryName: String? = null,
+    @SerializedName("existing_batch_count") val existingBatchCount: Int = 0,
+    @SerializedName("existing_batches") val existingBatches: List<String> = emptyList(),
+    val name: String? = null,
+    val brand: String? = null,
+    @SerializedName("category_id") val categoryId: String? = null,
+    @SerializedName("category_name") val categoryName: String? = null,
+    @SerializedName("default_unit") val defaultUnit: String? = null,
+    @SerializedName("image_url") val imageUrl: String? = null
 )

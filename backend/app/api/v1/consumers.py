@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
@@ -10,6 +12,7 @@ from app.schemas.consumer import (
     BarcodeLookupResponse,
     ConsumerAnalyticsResponse,
     ConsumerDashboardResponse,
+    ConsumerDuplicateCheckResponse,
     ConsumerProductCreateRequest,
     ConsumerProductResponse,
     ConsumerProductUpdateRequest,
@@ -66,6 +69,23 @@ def create_product(
     db: Session = Depends(get_db),
 ) -> ConsumerProductResponse:
     return consumer_service.create_product(db, user, payload)
+
+
+@router.get("/products/check-duplicate", response_model=ConsumerDuplicateCheckResponse)
+def check_duplicate_product(
+    barcode: str | None = None,
+    expiry_date: date | None = None,
+    name: str | None = None,
+    user: User = Depends(require_consumer),
+    db: Session = Depends(get_db),
+) -> ConsumerDuplicateCheckResponse:
+    return consumer_service.check_duplicate_product(
+        db,
+        user,
+        barcode=barcode,
+        expiry_date=expiry_date,
+        name=name,
+    )
 
 
 @router.get("/products/{product_id}", response_model=ConsumerProductResponse)

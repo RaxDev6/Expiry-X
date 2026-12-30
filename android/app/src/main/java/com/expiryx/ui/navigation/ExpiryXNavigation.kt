@@ -16,8 +16,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.expiryx.core.SessionManager
 import com.expiryx.core.SessionState
+import com.expiryx.scanner.ScanTargetMode
 import com.expiryx.ui.admin.AdminDashboardScreen
 import com.expiryx.ui.auth.ForgotPasswordScreen
 import com.expiryx.ui.auth.LoginScreen
@@ -27,6 +29,9 @@ import com.expiryx.ui.consumer.*
 import com.expiryx.ui.notifications.NotificationsScreen
 import com.expiryx.ui.onboarding.OnboardingScreen
 import com.expiryx.ui.onboarding.RoleSelectionScreen
+import com.expiryx.ui.scanner.ExpiryXScannerScreen
+import com.expiryx.ui.scanner.ScanConfirmationScreen
+import com.expiryx.ui.scanner.ScannerHandoffViewModel
 import com.expiryx.ui.seller.*
 import com.expiryx.ui.settings.ProfileScreen
 import kotlinx.coroutines.launch
@@ -69,6 +74,10 @@ object Routes {
     const val SELLER_CREATE_DEAL = "seller/create_deal/{batchId}"
     const val SELLER_ANALYTICS = "seller/analytics"
     const val SELLER_ORDERS = "seller/orders"
+
+    // Shared full-screen scanner & confirmation
+    const val SCANNER = "scanner/{targetMode}?inventoryId={inventoryId}"
+    const val SCAN_CONFIRM = "scan_confirm/{targetMode}?inventoryId={inventoryId}"
 
     // Admin
     const val ADMIN_DASHBOARD = "admin/dashboard"
@@ -160,7 +169,12 @@ fun ExpiryXAppRoot(sessionManager: SessionManager) {
             }
         }
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
+        val rootModifier = if (currentRoute == Routes.SCANNER) {
+            Modifier
+        } else {
+            Modifier.padding(innerPadding)
+        }
+        Box(modifier = rootModifier) {
             ExpiryXNavGraph(
                 navController = navController,
                 startDestination = startDestination,
@@ -286,10 +300,123 @@ private fun ExpiryXNavGraph(
             )
         }
         composable(Routes.CONSUMER_BARCODE_SCAN) {
-            BarcodeScannerScreen(
-                onBarcodeScanned = { code ->
-                    navController.navigate("consumer/product_form?barcode=${Uri.encode(code)}") {
+            val handoffVm: ScannerHandoffViewModel = hiltViewModel()
+            ExpiryXScannerScreen(
+                targetMode = ScanTargetMode.CONSUMER,
+                onScanReady = { result ->
+                    handoffVm.stageScanResult(result)
+                    navController.navigate("scan_confirm/${ScanTargetMode.CONSUMER.name}") {
                         popUpTo(Routes.CONSUMER_BARCODE_SCAN) { inclusive = true }
+                    }
+                },
+                onEnterManually = {
+                    navController.navigate("consumer/product_form") {
+                        popUpTo(Routes.CONSUMER_BARCODE_SCAN) { inclusive = true }
+                    }
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(
+            route = Routes.SCANNER,
+            arguments = listOf(
+                navArgument("targetMode") { type = NavType.StringType; defaultValue = ScanTargetMode.CONSUMER.name },
+                navArgument("inventoryId") { type = NavType.StringType; nullable = true; defaultValue = null }
+            )
+        ) { backStack ->
+            val modeName = backStack.arguments?.getString("targetMode") ?: ScanTargetMode.CONSUMER.name
+            val mode = runCatching { ScanTargetMode.valueOf(modeName) }.getOrDefault(ScanTargetMode.CONSUMER)
+            val invId = backStack.arguments?.getString("inventoryId")
+            val handoffVm: ScannerHandoffViewModel = hiltViewModel()
+            ExpiryXScannerScreen(
+                targetMode = mode,
+                existingInventoryId = invId,
+                onScanReady = { result ->
+                    handoffVm.stageScanResult(result)
+                    val invParam = invId?.let { "?inventoryId=${Uri.encode(it)}" } ?: ""
+                    navController.navigate("scan_confirm/${mode.name}$invParam") {
+                        popUpTo(Routes.SCANNER) { inclusive = true }
+                    }
+                },
+                onEnterManually = {
+                    when (mode) {
+                        ScanTargetMode.CONSUMER -> navController.navigate("consumer/product_form") {
+                            popUpTo(Routes.SCANNER) { inclusive = true }
+                        }
+                        ScanTargetMode.SELLER_BATCH -> if (invId != null) {
+                            navController.navigate("seller/add_batch/$invId") {
+                                popUpTo(Routes.SCANNER) { inclusive = true }
+                            }
+                        } else {
+                            navController.popBackStack()
+                        }
+                        ScanTargetMode.SELLER_INVENTORY -> navController.navigate(Routes.SELLER_ADD_INVENTORY) {
+                            popUpTo(Routes.SCANNER) { inclusive = true }
+                        }
+                    }
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(
+            route = Routes.SCAN_CONFIRM,
+            arguments = listOf(
+                navArgument("targetMode") { type = NavType.StringType; defaultValue = ScanTargetMode.CONSUMER.name },
+                navArgument("inventoryId") { type = NavType.StringType; nullable = true; defaultValue = null }
+            )
+        ) { backStack ->
+            val modeName = backStack.arguments?.getString("targetMode") ?: ScanTargetMode.CONSUMER.name
+            val mode = runCatching { ScanTargetMode.valueOf(modeName) }.getOrDefault(ScanTargetMode.CONSUMER)
+            val invId = backStack.arguments?.getString("inventoryId")
+            ScanConfirmationScreen(
+                targetMode = mode,
+                existingInventoryId = invId,
+                onSaved = { savedMode, recordId ->
+                    when (savedMode) {
+                        ScanTargetMode.CONSUMER -> {
+                            val prevRoute = navController.previousBackStackEntry?.destination?.route
+                            if (prevRoute == Routes.CONSUMER_PRODUCT_FORM) {
+                                navController.popBackStack(Routes.CONSUMER_PRODUCT_FORM, inclusive = true)
+                            } else {
+                                navController.popBackStack()
+                            }
+                        }
+                        ScanTargetMode.SELLER_BATCH -> {
+                            if (recordId != null) {
+                                navController.navigate("seller/inventory/$recordId") {
+                                    popUpTo(Routes.SCAN_CONFIRM) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                navController.popBackStack()
+                            }
+                        }
+                        ScanTargetMode.SELLER_INVENTORY -> {
+                            if (recordId != null) {
+                                navController.navigate("seller/inventory/$recordId") {
+                                    popUpTo(Routes.SCAN_CONFIRM) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                navController.popBackStack()
+                            }
+                        }
+                    }
+                },
+                onOpenExistingConsumerProduct = { id ->
+                    navController.navigate("consumer/product/$id") {
+                        popUpTo(Routes.SCAN_CONFIRM) { inclusive = true }
+                    }
+                },
+                onOpenExistingSellerInventory = { id ->
+                    navController.navigate("seller/inventory/$id") {
+                        popUpTo(Routes.SCAN_CONFIRM) { inclusive = true }
+                    }
+                },
+                onRescan = {
+                    val invParam = invId?.let { "?inventoryId=${Uri.encode(it)}" } ?: ""
+                    navController.navigate("scanner/${mode.name}$invParam") {
+                        popUpTo(Routes.SCAN_CONFIRM) { inclusive = true }
                     }
                 },
                 onBack = { navController.popBackStack() }
@@ -329,17 +456,22 @@ private fun ExpiryXNavGraph(
             SellerDashboardScreen(
                 onOpenAnalytics = { navController.navigate(Routes.SELLER_ANALYTICS) },
                 onOpenOrders = { navController.navigate(Routes.SELLER_ORDERS) },
-                onAddInventory = { navController.navigate(Routes.SELLER_ADD_INVENTORY) }
+                onAddInventory = { navController.navigate(Routes.SELLER_ADD_INVENTORY) },
+                onScanInventory = { navController.navigate("scanner/${ScanTargetMode.SELLER_INVENTORY.name}") }
             )
         }
         composable(Routes.SELLER_INVENTORY) {
             SellerInventoryScreen(
                 onAddInventory = { navController.navigate(Routes.SELLER_ADD_INVENTORY) },
-                onOpenInventory = { id -> navController.navigate("seller/inventory/$id") }
+                onOpenInventory = { id -> navController.navigate("seller/inventory/$id") },
+                onScanInventory = { navController.navigate("scanner/${ScanTargetMode.SELLER_INVENTORY.name}") }
             )
         }
         composable(Routes.SELLER_ADD_INVENTORY) {
-            AddInventoryScreen(onBack = { navController.popBackStack() })
+            AddInventoryScreen(
+                onBack = { navController.popBackStack() },
+                onScanInventory = { navController.navigate("scanner/${ScanTargetMode.SELLER_INVENTORY.name}") }
+            )
         }
         composable(
             route = Routes.SELLER_INVENTORY_DETAIL,
@@ -350,7 +482,8 @@ private fun ExpiryXNavGraph(
                 inventoryId = id,
                 onBack = { navController.popBackStack() },
                 onAddBatch = { invId -> navController.navigate("seller/add_batch/$invId") },
-                onCreateDeal = { batchId -> navController.navigate("seller/create_deal/$batchId") }
+                onCreateDeal = { batchId -> navController.navigate("seller/create_deal/$batchId") },
+                onScanBatch = { invId -> navController.navigate("scanner/${ScanTargetMode.SELLER_BATCH.name}?inventoryId=${Uri.encode(invId)}") }
             )
         }
         composable(
@@ -358,7 +491,11 @@ private fun ExpiryXNavGraph(
             arguments = listOf(navArgument("inventoryId") { type = NavType.StringType })
         ) { backStack ->
             val invId = backStack.arguments?.getString("inventoryId") ?: return@composable
-            AddBatchScreen(inventoryId = invId, onBack = { navController.popBackStack() })
+            AddBatchScreen(
+                inventoryId = invId,
+                onBack = { navController.popBackStack() },
+                onScanBatch = { targetInvId -> navController.navigate("scanner/${ScanTargetMode.SELLER_BATCH.name}?inventoryId=${Uri.encode(targetInvId)}") }
+            )
         }
         composable(Routes.SELLER_EXPIRY) {
             ExpiryManagementScreen(

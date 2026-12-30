@@ -35,7 +35,8 @@ class SellerRepository @Inject constructor(
                                 unit = it.unit,
                                 totalQuantity = it.totalQuantity,
                                 batchCount = it.batchCount,
-                                earliestExpiryDate = it.earliestExpiryDate
+                                earliestExpiryDate = it.earliestExpiryDate,
+                                barcode = it.barcode
                             )
                         }
                     )
@@ -57,6 +58,12 @@ class SellerRepository @Inject constructor(
 
     suspend fun createBatch(req: BatchCreateRequest): NetworkResult<InventoryBatchDto> =
         safeApiCall { api.createBatch(req) }
+
+    suspend fun lookupBarcode(barcode: String): NetworkResult<SellerBarcodeLookupDto> =
+        safeApiCall { api.lookupSellerBarcode(barcode) }
+
+    suspend fun findLocalInventoryByBarcode(barcode: String): CachedInventory? =
+        dao.findInventoryByBarcode(barcode)
 
     suspend fun applyBatchAction(batchId: String, action: String, qty: String, note: String? = null): NetworkResult<InventoryBatchDto> =
         safeApiCall { api.applyBatchAction(batchId, BatchActionRequest(action, qty, note)) }

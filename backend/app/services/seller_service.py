@@ -7,7 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException, ConflictException, ForbiddenException, NotFoundException
-from app.models.catalog import ProductCategory
+from app.models.catalog import Product, ProductCategory
 from app.models.enums import (
     BatchEventType,
     DealStatus,
@@ -32,6 +32,7 @@ from app.schemas.seller import (
     InventoryResponse,
     InventoryUpdateRequest,
     SellerAnalyticsResponse,
+    SellerBarcodeLookupResponse,
     SellerCategoryValuePoint,
     SellerDashboardResponse,
     SellerExpiryBucketsResponse,
@@ -261,6 +262,51 @@ def get_inventory_item(db: Session, user: User, inventory_id: str) -> InventoryR
     return _inventory_to_response(inv, user.timezone)
 
 
+def lookup_barcode(db: Session, user: User, barcode_raw: str) -> SellerBarcodeLookupResponse:
+    barcode = barcode_raw.strip()
+    if not barcode:
+        return SellerBarcodeLookupResponse(found=False, barcode=barcode)
+
+    own_inv = db.scalar(
+        select(Inventory).where(
+            Inventory.seller_user_id == user.id,
+            Inventory.barcode == barcode,
+        )
+    )
+    if own_inv:
+        return SellerBarcodeLookupResponse(
+            found=True,
+            barcode=barcode,
+            source="seller_inventory",
+            existing_inventory_id=own_inv.id,
+            existing_inventory_name=own_inv.name,
+            existing_batch_count=len(own_inv.batches),
+            existing_batches=[b.batch_number for b in own_inv.batches],
+            name=own_inv.name,
+            brand=own_inv.brand,
+            category_id=own_inv.category_id,
+            category_name=own_inv.category.name if own_inv.category else None,
+            default_unit=own_inv.unit,
+            image_url=own_inv.image_url,
+        )
+
+    catalog = db.scalar(select(Product).where(Product.barcode == barcode))
+    if catalog:
+        return SellerBarcodeLookupResponse(
+            found=True,
+            barcode=barcode,
+            source="internal_catalog",
+            name=catalog.name,
+            brand=catalog.brand,
+            category_id=catalog.category_id,
+            category_name=catalog.category.name if catalog.category else None,
+            default_unit=catalog.default_unit,
+            image_url=catalog.image_url,
+        )
+
+    return SellerBarcodeLookupResponse(found=False, barcode=barcode, source="none")
+
+
 def create_inventory_item(
     db: Session, user: User, payload: InventoryCreateRequest
 ) -> InventoryResponse:
@@ -272,14 +318,49 @@ def create_inventory_item(
         if exists:
             raise ConflictException(f"An inventory item with SKU '{sku}' already exists")
 
+    barcode = payload.barcode.strip() if payload.barcode else None
+    if barcode and not payload.allow_duplicate_barcode:
+        existing_barcode = db.scalar(
+            select(Inventory).where(
+                Inventory.seller_user_id == user.id,
+                Inventory.barcode == barcode,
+            )
+        )
+        if existing_barcode:
+            raise ConflictException(
+                f"Inventory item '{existing_barcode.name}' already uses barcode '{barcode}'. Add a new batch to it instead.",
+                code="DUPLICATE_INVENTORY_BARCODE",
+            )
+
     cat_id = _resolve_category_id(db, payload.category_id, payload.category_name)
+
+    linked_product_id = None
+    if barcode:
+        existing_prod = db.scalar(select(Product).where(Product.barcode == barcode))
+        if existing_prod:
+            linked_product_id = existing_prod.id
+        else:
+            catalog_prod = Product(
+                name=payload.name.strip(),
+                brand=payload.brand.strip() if payload.brand else None,
+                barcode=barcode,
+                category_id=cat_id,
+                default_unit=payload.unit.strip(),
+                image_url=payload.image_url,
+                created_by_user_id=user.id,
+            )
+            db.add(catalog_prod)
+            db.flush()
+            linked_product_id = catalog_prod.id
+
     inv = Inventory(
         seller_user_id=user.id,
+        product_id=linked_product_id,
         category_id=cat_id,
         name=payload.name.strip(),
         brand=payload.brand.strip() if payload.brand else None,
         sku=sku,
-        barcode=payload.barcode.strip() if payload.barcode else None,
+        barcode=barcode,
         unit=payload.unit.strip(),
         description=payload.description.strip() if payload.description else None,
         image_url=payload.image_url,

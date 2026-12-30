@@ -21,6 +21,7 @@ class ConsumerProductCreateRequest(BaseModel):
     image_url: str | None = Field(default=None, max_length=512)
     barcode: str | None = Field(default=None, max_length=64)
     notes: str | None = Field(default=None, max_length=1000)
+    allow_duplicate: bool = False
 
 
 class ConsumerProductUpdateRequest(BaseModel):
@@ -37,6 +38,7 @@ class ConsumerProductUpdateRequest(BaseModel):
     image_url: str | None = Field(default=None, max_length=512)
     barcode: str | None = Field(default=None, max_length=64)
     notes: str | None = Field(default=None, max_length=1000)
+    allow_duplicate: bool = False
     outcome: ConsumerProductOutcome | None = None
 
 
@@ -115,3 +117,13 @@ class BarcodeLookupResponse(BaseModel):
     default_unit: str | None = None
     image_url: str | None = None
     source: str = "internal_catalog"
+
+
+class ConsumerDuplicateCheckResponse(BaseModel):
+    duplicate_found: bool
+    existing_product_id: str | None = None
+    existing_product_name: str | None = None
+    existing_expiry_date: date | None = None
+    existing_quantity: Decimal | None = None
+    barcode: str | None = None
+    match_reason: str | None = None

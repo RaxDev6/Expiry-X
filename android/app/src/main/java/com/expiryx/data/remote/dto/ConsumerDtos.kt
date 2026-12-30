@@ -35,7 +35,8 @@ data class ConsumerProductRequest(
     @SerializedName("estimated_value") val estimatedValue: String? = null,
     val barcode: String? = null,
     val notes: String? = null,
-    val outcome: String? = null
+    val outcome: String? = null,
+    @SerializedName("allow_duplicate") val allowDuplicate: Boolean = false
 )
 
 data class UpcomingReminderDto(
@@ -87,5 +88,17 @@ data class BarcodeLookupDto(
     val brand: String? = null,
     @SerializedName("category_id") val categoryId: String? = null,
     @SerializedName("category_name") val categoryName: String? = null,
-    @SerializedName("default_unit") val defaultUnit: String? = null
+    @SerializedName("default_unit") val defaultUnit: String? = null,
+    @SerializedName("image_url") val imageUrl: String? = null,
+    val source: String = "internal_catalog"
+)
+
+data class ConsumerDuplicateCheckDto(
+    @SerializedName("duplicate_found") val duplicateFound: Boolean,
+    @SerializedName("existing_product_id") val existingProductId: String? = null,
+    @SerializedName("existing_product_name") val existingProductName: String? = null,
+    @SerializedName("existing_expiry_date") val existingExpiryDate: String? = null,
+    @SerializedName("existing_quantity") val existingQuantity: String? = null,
+    val barcode: String? = null,
+    @SerializedName("match_reason") val matchReason: String? = null
 )

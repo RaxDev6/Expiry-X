@@ -61,13 +61,20 @@ data class CachedInventory(
     val unit: String,
     val totalQuantity: String,
     val batchCount: Int,
-    val earliestExpiryDate: String?
+    val earliestExpiryDate: String?,
+    val barcode: String? = null
 )
 
 @Dao
 interface ExpiryXDao {
     @Query("SELECT * FROM cached_consumer_products ORDER BY expiryDate ASC")
     fun observeConsumerProducts(): Flow<List<CachedConsumerProduct>>
+
+    @Query("SELECT * FROM cached_consumer_products WHERE barcode = :barcode AND expiryDate = :expiryDate AND outcome = 'active' LIMIT 1")
+    suspend fun findActiveProductDuplicate(barcode: String, expiryDate: String): CachedConsumerProduct?
+
+    @Query("SELECT * FROM cached_consumer_products WHERE barcode = :barcode ORDER BY expiryDate DESC LIMIT 1")
+    suspend fun findLatestProductByBarcode(barcode: String): CachedConsumerProduct?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertConsumerProducts(items: List<CachedConsumerProduct>)
@@ -96,6 +103,9 @@ interface ExpiryXDao {
     @Query("SELECT * FROM cached_inventory ORDER BY name ASC")
     fun observeInventory(): Flow<List<CachedInventory>>
 
+    @Query("SELECT * FROM cached_inventory WHERE barcode = :barcode LIMIT 1")
+    suspend fun findInventoryByBarcode(barcode: String): CachedInventory?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertInventory(items: List<CachedInventory>)
 
@@ -110,7 +120,7 @@ interface ExpiryXDao {
         CachedNotification::class,
         CachedInventory::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class ExpiryXDatabase : RoomDatabase() {
