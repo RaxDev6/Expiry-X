@@ -3,8 +3,10 @@ export const GITHUB_REPO = "Expiry-X";
 export const GITHUB_RELEASES_LATEST_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 
 const CACHE_KEY = `expiryx_android_release_cache_v1_${GITHUB_OWNER}_${GITHUB_REPO}`;
-const SUCCESS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const SUCCESS_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const EMPTY_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes
+const AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+const STALE_ON_FOCUS_MS = 60 * 1000; // 1 minute
 
 export interface GitHubReleaseAsset {
   id: number;
@@ -61,6 +63,7 @@ export type AndroidReleaseState =
 interface CachedPayload {
   timestamp: number;
   ttlMs: number;
+  etag?: string | null;
   data: AndroidReleaseState;
 }
 
@@ -71,8 +74,15 @@ const ALLOWED_APK_CONTENT_TYPES = new Set([
   "application/x-android-package",
 ]);
 
+type ReleaseListener = (state: AndroidReleaseState) => void;
+
 let memoryCache: CachedPayload | null = null;
+let lastKnownState: AndroidReleaseState | null = null;
+let rateLimitedUntil: number | null = null;
 let inflightRequest: Promise<AndroidReleaseState> | null = null;
+const listeners = new Set<ReleaseListener>();
+let autoSyncTimer: number | null = null;
+let autoSyncAttached = false;
 
 /**
  * Formats a GitHub release tag (e.g. "1.2.0" or "v1.2.0") consistently as "v1.2.0".
@@ -198,10 +208,10 @@ export function selectArm64ApkAsset(assets: GitHubReleaseAsset[]): GitHubRelease
   return candidates[0];
 }
 
-function readCache(): AndroidReleaseState | null {
+function readCachedPayload(allowExpired = false): CachedPayload | null {
   const now = Date.now();
-  if (memoryCache && now - memoryCache.timestamp < memoryCache.ttlMs) {
-    return markCached(memoryCache.data);
+  if (memoryCache && (allowExpired || now - memoryCache.timestamp < memoryCache.ttlMs)) {
+    return memoryCache;
   }
 
   try {
@@ -211,15 +221,19 @@ function readCache(): AndroidReleaseState | null {
     if (!parsed || typeof parsed.timestamp !== "number" || typeof parsed.ttlMs !== "number" || !parsed.data) {
       return null;
     }
-    if (now - parsed.timestamp >= parsed.ttlMs) {
-      window.localStorage.removeItem(CACHE_KEY);
+    if (!allowExpired && now - parsed.timestamp >= parsed.ttlMs) {
       return null;
     }
     memoryCache = parsed;
-    return markCached(parsed.data);
+    return parsed;
   } catch {
     return null;
   }
+}
+
+function readCache(): AndroidReleaseState | null {
+  const payload = readCachedPayload(false);
+  return payload ? markCached(payload.data) : null;
 }
 
 function markCached(state: AndroidReleaseState): AndroidReleaseState {
@@ -229,10 +243,22 @@ function markCached(state: AndroidReleaseState): AndroidReleaseState {
   return state;
 }
 
-function writeCache(data: AndroidReleaseState, ttlMs: number): void {
+function notifyListeners(state: AndroidReleaseState): void {
+  lastKnownState = state;
+  listeners.forEach((listener) => {
+    try {
+      listener(state);
+    } catch {
+      // Keep notifying other subscribers if one throws.
+    }
+  });
+}
+
+function writeCache(data: AndroidReleaseState, ttlMs: number, etag?: string | null): void {
   const payload: CachedPayload = {
     timestamp: Date.now(),
     ttlMs,
+    etag: etag ?? null,
     data,
   };
   memoryCache = payload;
@@ -241,6 +267,28 @@ function writeCache(data: AndroidReleaseState, ttlMs: number): void {
   } catch {
     // Ignore storage quota or private browsing errors.
   }
+}
+
+function refreshCacheTimestamp(payload: CachedPayload, ttlMs: number, etag?: string | null): AndroidReleaseState {
+  const updated: CachedPayload = {
+    timestamp: Date.now(),
+    ttlMs,
+    etag: etag ?? payload.etag ?? null,
+    data: markCached(payload.data),
+  };
+  memoryCache = updated;
+  try {
+    window.localStorage.setItem(CACHE_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore storage quota or private browsing errors.
+  }
+  return updated.data;
+}
+
+function isCacheStale(maxAgeMs: number): boolean {
+  const payload = readCachedPayload(true);
+  if (!payload) return true;
+  return Date.now() - payload.timestamp >= maxAgeMs;
 }
 
 function parseRateLimitReset(headers: Headers): number | null {
@@ -262,35 +310,70 @@ export function formatResetTime(resetAt: number | null): string | null {
 /**
  * Fetches the latest published (non-draft, non-prerelease) GitHub release for ExpiryX
  * and resolves its ARM64 APK direct download asset URL.
+ *
+ * Uses ETag conditional requests (`If-None-Match`) during background revalidation so
+ * unchanged `304 Not Modified` responses do not count against GitHub's rate limit.
  */
 export async function fetchLatestAndroidRelease(options?: {
   forceRefresh?: boolean;
+  background?: boolean;
 }): Promise<AndroidReleaseState> {
   const forceRefresh = options?.forceRefresh === true;
+  const background = options?.background === true;
 
-  if (!forceRefresh) {
+  if (!forceRefresh && !background) {
     const cached = readCache();
-    if (cached) return cached;
+    if (cached) {
+      notifyListeners(cached);
+      return cached;
+    }
     if (inflightRequest) return inflightRequest;
+  }
+
+  if (background) {
+    if (inflightRequest) return inflightRequest;
+    if (rateLimitedUntil && Date.now() < rateLimitedUntil) {
+      if (lastKnownState) return lastKnownState;
+    }
+  }
+
+  const cachedPayload = readCachedPayload(true);
+  const requestHeaders: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+  };
+  // Use ETag conditional revalidation for automatic background checks.
+  if (!forceRefresh && cachedPayload?.etag) {
+    requestHeaders["If-None-Match"] = cachedPayload.etag;
   }
 
   const request = (async (): Promise<AndroidReleaseState> => {
     try {
       const response = await fetch(GITHUB_RELEASES_LATEST_URL, {
         method: "GET",
-        headers: {
-          Accept: "application/vnd.github+json",
-        },
-        cache: forceRefresh ? "no-store" : "default",
+        headers: requestHeaders,
+        cache: "no-store",
       });
 
+      const responseEtag = response.headers.get("etag");
+
+      if (response.status === 304 && cachedPayload) {
+        rateLimitedUntil = null;
+        const ttlMs =
+          cachedPayload.data.status === "available" ? SUCCESS_CACHE_TTL_MS : EMPTY_CACHE_TTL_MS;
+        const refreshed = refreshCacheTimestamp(cachedPayload, ttlMs, responseEtag);
+        notifyListeners(refreshed);
+        return refreshed;
+      }
+
       if (response.status === 404) {
+        rateLimitedUntil = null;
         const result: AndroidReleaseState = {
           status: "no-release",
           message: "No published Android release is available yet.",
           cached: false,
         };
-        writeCache(result, EMPTY_CACHE_TTL_MS);
+        writeCache(result, EMPTY_CACHE_TTL_MS, responseEtag);
+        notifyListeners(result);
         return result;
       }
 
@@ -299,28 +382,45 @@ export async function fetchLatestAndroidRelease(options?: {
         const isRateLimit = response.status === 429 || remaining === "0";
         if (isRateLimit) {
           const resetAt = parseRateLimitReset(response.headers);
+          rateLimitedUntil = resetAt ?? Date.now() + 5 * 60 * 1000;
           const resetText = formatResetTime(resetAt);
-          return {
+          if (background && lastKnownState?.status === "available") {
+            return lastKnownState;
+          }
+          const result: AndroidReleaseState = {
             status: "rate-limited",
             resetAt,
             message: resetText
               ? `GitHub API rate limit reached. Try again ${resetText}.`
               : "GitHub API rate limit reached. Please try again in a few minutes.",
           };
+          notifyListeners(result);
+          return result;
         }
-        return {
+        if (background && lastKnownState?.status === "available") {
+          return lastKnownState;
+        }
+        const result: AndroidReleaseState = {
           status: "error",
           message: "Unable to access GitHub releases right now.",
         };
+        notifyListeners(result);
+        return result;
       }
 
       if (!response.ok) {
-        return {
+        if (background && lastKnownState?.status === "available") {
+          return lastKnownState;
+        }
+        const result: AndroidReleaseState = {
           status: "error",
           message: `GitHub API returned an error (${response.status}).`,
         };
+        notifyListeners(result);
+        return result;
       }
 
+      rateLimitedUntil = null;
       const release = (await response.json()) as GitHubRelease;
 
       if (!release || release.draft || release.prerelease || !release.tag_name) {
@@ -329,7 +429,8 @@ export async function fetchLatestAndroidRelease(options?: {
           message: "No published Android release is available yet.",
           cached: false,
         };
-        writeCache(result, EMPTY_CACHE_TTL_MS);
+        writeCache(result, EMPTY_CACHE_TTL_MS, responseEtag);
+        notifyListeners(result);
         return result;
       }
 
@@ -344,7 +445,8 @@ export async function fetchLatestAndroidRelease(options?: {
           message: `Release ${version} does not include an ARM64 APK yet.`,
           cached: false,
         };
-        writeCache(result, EMPTY_CACHE_TTL_MS);
+        writeCache(result, EMPTY_CACHE_TTL_MS, responseEtag);
+        notifyListeners(result);
         return result;
       }
 
@@ -358,13 +460,19 @@ export async function fetchLatestAndroidRelease(options?: {
         publishedAt: release.published_at ?? null,
         cached: false,
       };
-      writeCache(result, SUCCESS_CACHE_TTL_MS);
+      writeCache(result, SUCCESS_CACHE_TTL_MS, responseEtag);
+      notifyListeners(result);
       return result;
     } catch {
-      return {
+      if (background && lastKnownState?.status === "available") {
+        return lastKnownState;
+      }
+      const result: AndroidReleaseState = {
         status: "error",
         message: "Could not reach GitHub to check for the latest Android release.",
       };
+      notifyListeners(result);
+      return result;
     } finally {
       inflightRequest = null;
     }
@@ -375,4 +483,94 @@ export async function fetchLatestAndroidRelease(options?: {
   }
 
   return request;
+}
+
+function handleVisibilityChange(): void {
+  if (document.visibilityState === "visible" && isCacheStale(STALE_ON_FOCUS_MS)) {
+    void fetchLatestAndroidRelease({ background: true });
+  }
+}
+
+function handleWindowFocus(): void {
+  if (isCacheStale(STALE_ON_FOCUS_MS)) {
+    void fetchLatestAndroidRelease({ background: true });
+  }
+}
+
+function handleWindowOnline(): void {
+  void fetchLatestAndroidRelease({ background: true });
+}
+
+function handleStorageEvent(event: StorageEvent): void {
+  if (event.key !== CACHE_KEY || !event.newValue) return;
+  try {
+    const parsed = JSON.parse(event.newValue) as CachedPayload;
+    if (!parsed?.data) return;
+    memoryCache = parsed;
+    notifyListeners(markCached(parsed.data));
+  } catch {
+    // Ignore malformed storage updates.
+  }
+}
+
+function startAutoSync(): void {
+  if (autoSyncAttached || typeof window === "undefined") return;
+  autoSyncAttached = true;
+
+  autoSyncTimer = window.setInterval(() => {
+    if (document.visibilityState === "visible") {
+      void fetchLatestAndroidRelease({ background: true });
+    }
+  }, AUTO_SYNC_INTERVAL_MS);
+
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+  window.addEventListener("focus", handleWindowFocus);
+  window.addEventListener("online", handleWindowOnline);
+  window.addEventListener("storage", handleStorageEvent);
+}
+
+function stopAutoSync(): void {
+  if (!autoSyncAttached || typeof window === "undefined") return;
+  autoSyncAttached = false;
+
+  if (autoSyncTimer !== null) {
+    window.clearInterval(autoSyncTimer);
+    autoSyncTimer = null;
+  }
+
+  document.removeEventListener("visibilitychange", handleVisibilityChange);
+  window.removeEventListener("focus", handleWindowFocus);
+  window.removeEventListener("online", handleWindowOnline);
+  window.removeEventListener("storage", handleStorageEvent);
+}
+
+/**
+ * Subscribes a UI component to the shared latest-release state and enables
+ * automatic background syncing (periodic polling, focus/visibility revalidation,
+ * reconnect sync, and cross-tab storage sync) with a single shared coordinator.
+ */
+export function subscribeAndroidRelease(listener: ReleaseListener): () => void {
+  listeners.add(listener);
+  startAutoSync();
+
+  const cached = readCache();
+  if (cached) {
+    lastKnownState = cached;
+    listener(cached);
+    if (isCacheStale(STALE_ON_FOCUS_MS)) {
+      void fetchLatestAndroidRelease({ background: true });
+    }
+  } else if (lastKnownState) {
+    listener(lastKnownState);
+    void fetchLatestAndroidRelease({ background: true });
+  } else {
+    void fetchLatestAndroidRelease();
+  }
+
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      stopAutoSync();
+    }
+  };
 }

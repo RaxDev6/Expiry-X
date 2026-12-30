@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   fetchLatestAndroidRelease,
   formatFileSize,
+  subscribeAndroidRelease,
   type AndroidReleaseState,
 } from "../githubRelease";
 import { IconAndroid, IconDownload, IconError, IconRefresh } from "./Icons";
@@ -26,16 +27,10 @@ export function AndroidDownloadButton({
   }, []);
 
   useEffect(() => {
-    let active = true;
-    (async () => {
-      const result = await fetchLatestAndroidRelease();
-      if (!active) return;
-      setState(result);
+    return subscribeAndroidRelease((nextState) => {
+      setState(nextState);
       setLoading(false);
-    })();
-    return () => {
-      active = false;
-    };
+    });
   }, []);
 
   if (variant === "compact") {
