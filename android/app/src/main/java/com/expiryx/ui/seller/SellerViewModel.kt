@@ -3,16 +3,18 @@ package com.expiryx.ui.seller
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expiryx.core.NetworkResult
-import com.expiryx.core.SessionManager
-import com.expiryx.data.remote.RealtimeSocketClient
+import com.expiryx.core.RealtimeSyncClient
+import com.expiryx.core.SyncEventTypes
 import com.expiryx.data.remote.dto.*
 import com.expiryx.data.repository.SellerRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -35,11 +37,11 @@ data class SellerUiState(
     val actionCompleted: Boolean = false
 )
 
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class SellerViewModel @Inject constructor(
     private val sellerRepository: SellerRepository,
-    private val sessionManager: SessionManager,
-    private val realtimeSocketClient: RealtimeSocketClient
+    private val realtimeSyncClient: RealtimeSyncClient
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SellerUiState())
@@ -47,22 +49,76 @@ class SellerViewModel @Inject constructor(
     private var wsStarted = false
     private var analyticsJob: Job? = null
 
+    private val sellerRefreshEvents = setOf(
+        SyncEventTypes.INVENTORY_CREATED,
+        SyncEventTypes.INVENTORY_UPDATED,
+        SyncEventTypes.INVENTORY_DELETED,
+        SyncEventTypes.BATCH_CREATED,
+        SyncEventTypes.BATCH_UPDATED,
+        SyncEventTypes.DEAL_CREATED,
+        SyncEventTypes.DEAL_UPDATED,
+        SyncEventTypes.DEAL_DELETED,
+        SyncEventTypes.ORDER_CREATED,
+        SyncEventTypes.ORDER_UPDATED,
+        SyncEventTypes.PRODUCT_EXPIRY_UPDATED,
+        SyncEventTypes.PROFILE_UPDATED
+    )
+
+    init {
+        startRealtimeSync()
+    }
+
     fun startRealtimeSync() {
         if (wsStarted) return
         wsStarted = true
         viewModelScope.launch {
-            val token = sessionManager.sessionFlow.firstOrNull()?.accessToken ?: return@launch
-            realtimeSocketClient.observeSellerEvents(token).collect { ev ->
-                when (ev.event) {
-                    "order_created" -> {
-                        loadOrders()
-                        loadDashboard()
-                    }
-                    "intelligence_refreshed" -> {
-                        loadIntelligence()
-                        loadExpiryBuckets()
+            realtimeSyncClient.events
+                .filter { it.eventType in sellerRefreshEvents }
+                .debounce(300L)
+                .collect { ev ->
+                    val s = _uiState.value
+                    when (ev.eventType) {
+                        SyncEventTypes.INVENTORY_CREATED,
+                        SyncEventTypes.INVENTORY_UPDATED,
+                        SyncEventTypes.INVENTORY_DELETED -> {
+                            if (s.dashboard != null) loadDashboard()
+                            if (s.inventory.isNotEmpty()) loadInventory()
+                        }
+                        SyncEventTypes.BATCH_CREATED,
+                        SyncEventTypes.BATCH_UPDATED,
+                        SyncEventTypes.PRODUCT_EXPIRY_UPDATED -> {
+                            if (s.dashboard != null) loadDashboard()
+                            if (s.expiryBuckets != null) loadExpiryBuckets()
+                            if (s.intelligence != null) loadIntelligence()
+                            s.selectedInventory?.let { inv -> loadInventoryDetail(inv.id) }
+                        }
+                        SyncEventTypes.DEAL_CREATED,
+                        SyncEventTypes.DEAL_UPDATED,
+                        SyncEventTypes.DEAL_DELETED -> {
+                            if (s.deals.isNotEmpty()) loadDeals()
+                            if (s.dashboard != null) loadDashboard()
+                            if (s.intelligence != null) loadIntelligence()
+                        }
+                        SyncEventTypes.ORDER_CREATED,
+                        SyncEventTypes.ORDER_UPDATED -> {
+                            if (s.orders.isNotEmpty()) loadOrders()
+                            if (s.dashboard != null) loadDashboard()
+                        }
+                        SyncEventTypes.PROFILE_UPDATED -> {
+                            if (s.dashboard != null) loadDashboard()
+                        }
                     }
                 }
+        }
+        viewModelScope.launch {
+            realtimeSyncClient.reconnected.collect {
+                val s = _uiState.value
+                if (s.dashboard != null) loadDashboard()
+                if (s.inventory.isNotEmpty()) loadInventory()
+                if (s.deals.isNotEmpty()) loadDeals()
+                if (s.orders.isNotEmpty()) loadOrders()
+                if (s.expiryBuckets != null) loadExpiryBuckets()
+                if (s.intelligence != null) loadIntelligence()
             }
         }
     }

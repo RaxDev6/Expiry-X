@@ -186,6 +186,7 @@ export interface SellerIntelligenceDashboard {
 export interface ConsumerAnalytics {
   total_tracked: number;
   consumed_before_expiry: number;
+  products_saved_from_expiry?: number;
   expired_count: number;
   active_expiring_soon: number;
   estimated_wastage: string;
@@ -194,16 +195,31 @@ export interface ConsumerAnalytics {
   total_discount_spend: string;
   estimated_value_consumed: string;
   waste_reduction_rate_pct: string;
+  pantry_health_score?: number;
   monthly_trends: { month: string; expiring_count: number; consumed_count: number; expired_count: number }[];
   category_distribution: { category: string; count: number; estimated_value: string }[];
+  expiry_distribution?: { bucket: string; label: string; count: number; estimated_value: string }[];
+  monthly_comparison?: {
+    current_month: string;
+    previous_month: string;
+    consumed_current_month: number;
+    consumed_previous_month: number;
+    expired_current_month: number;
+    expired_previous_month: number;
+    savings_current_month: string;
+    savings_previous_month: string;
+  } | null;
 }
 
 export interface SellerAnalytics {
   inventory_valuation: string;
   monthly_sales_total: string;
+  total_sales_revenue?: string;
+  total_orders_count?: number;
   products_sold: string;
   expired_inventory_units: string;
   expired_stock_value: string;
+  unsold_expired_batches_count?: number;
   estimated_wastage: string;
   approaching_expiry_batches: number;
   approaching_expiry_units: string;
@@ -217,8 +233,30 @@ export interface SellerAnalytics {
   discount_conversion_rate_pct: string;
   active_deals_count: number;
   total_discount_savings_offered: string;
+  inventory_health_score?: number;
   monthly_sales: { month: string; sales_revenue: string; units_sold: string; wastage_value: string }[];
   category_inventory: { category: string; quantity: string; value: string }[];
+  deal_performance?: {
+    deal_id: string;
+    title: string;
+    status: string;
+    views_count: number;
+    saves_count: number;
+    orders_count: number;
+    revenue: string;
+    conversion_rate_pct: string;
+  }[];
+  monthly_comparison?: {
+    current_month: string;
+    previous_month: string;
+    sales_current_month: string;
+    sales_previous_month: string;
+    sales_change_pct: string;
+    orders_current_month: number;
+    orders_previous_month: number;
+    wastage_current_month: string;
+    wastage_previous_month: string;
+  } | null;
 }
 
 export interface ActiveSession {
@@ -341,6 +379,8 @@ export interface NotificationItem {
   type: string;
   title: string;
   body: string;
+  reference_type?: string | null;
+  reference_id?: string | null;
   is_read: boolean;
   created_at: string;
 }
@@ -395,4 +435,22 @@ export interface PaginatedResponse<T> {
   page: number;
   page_size: number;
   total_pages: number;
+}
+
+export type RealtimeConnectionState =
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "reconnecting";
+
+export interface RealtimeSyncEvent {
+  version: number;
+  event_id: string;
+  event_type: string;
+  entity_type: string;
+  entity_id?: string | null;
+  scope: string;
+  sequence: number;
+  timestamp: string;
+  payload: Record<string, unknown>;
 }

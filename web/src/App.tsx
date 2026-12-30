@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, clearSession, getStoredToken, getWsUrl, saveSession } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, clearSession, getStoredToken, saveSession } from "./api";
+import { REALTIME_EVENTS, realtimeClient } from "./realtime";
 import {
   IconAdd,
   IconAnalytics,
@@ -465,58 +466,140 @@ export default function App() {
       .catch(() => undefined);
   }, [role]);
 
-  // Real-time WebSocket sync across web & Android
-  useEffect(() => {
-    const ws = new WebSocket(getWsUrl("/ws/marketplace"));
-    ws.onopen = () => setWsConnected(true);
-    ws.onclose = () => setWsConnected(false);
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (["deal_created", "deal_updated", "deal_stock_changed", "deal_deactivated"].includes(msg.event)) {
-          loadDeals();
-          if (role === "seller") loadSellerData();
-          if (role === "consumer") loadConsumerExtras();
-          if (view === "analytics") loadAnalytics();
-        }
-      } catch {
-        // ignore malformed message
-      }
-    };
-    return () => ws.close();
-  }, [loadDeals, loadSellerData, loadConsumerExtras, loadAnalytics, role, view]);
+  // Keep latest loaders in refs so the single WebSocket subscription never tears down on view/filter changes.
+  const realtimeStateRef = useRef({
+    role,
+    view,
+    loadDeals,
+    loadShops,
+    loadSellerData,
+    loadConsumerDashboard,
+    loadConsumerProducts,
+    loadConsumerExtras,
+    loadNotifications,
+    loadAnalytics,
+    loadPrivacy,
+    loadAdminData,
+  });
+  realtimeStateRef.current = {
+    role,
+    view,
+    loadDeals,
+    loadShops,
+    loadSellerData,
+    loadConsumerDashboard,
+    loadConsumerProducts,
+    loadConsumerExtras,
+    loadNotifications,
+    loadAnalytics,
+    loadPrivacy,
+    loadAdminData,
+  };
 
+  // Real-time WebSocket sync across web & Android (single authenticated connection, auto-reconnect, dedup, stale rejection)
   useEffect(() => {
-    if (role !== "consumer") return;
-    const token = getStoredToken();
-    if (!token) return;
-    const ws = new WebSocket(getWsUrl("/ws/consumer", token));
-    ws.onmessage = () => {
-      loadConsumerDashboard();
-      loadConsumerProducts();
-      loadNotifications();
+    const timers = new Map<string, number>();
+    const schedule = (key: string, fn: () => void, delayMs = 200) => {
+      const prev = timers.get(key);
+      if (prev !== undefined) window.clearTimeout(prev);
+      timers.set(
+        key,
+        window.setTimeout(() => {
+          timers.delete(key);
+          fn();
+        }, delayMs)
+      );
     };
-    return () => ws.close();
-  }, [role, loadConsumerDashboard, loadConsumerProducts, loadNotifications]);
 
-  useEffect(() => {
-    if (role !== "seller") return;
-    const token = getStoredToken();
-    if (!token) return;
-    const ws = new WebSocket(getWsUrl("/ws/seller", token));
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (["order_created", "intelligence_refreshed"].includes(msg.event)) {
-          loadSellerData();
-          loadNotifications();
-        }
-      } catch {
-        // ignore
+    const refreshAuthoritative = () => {
+      const s = realtimeStateRef.current;
+      s.loadDeals();
+      if (s.view === "shops") s.loadShops();
+      if (s.role === "consumer") {
+        s.loadConsumerDashboard();
+        s.loadConsumerProducts();
+        s.loadConsumerExtras();
+        s.loadNotifications();
+      } else if (s.role === "seller") {
+        s.loadSellerData();
+        s.loadNotifications();
+      } else if (s.role === "admin") {
+        s.loadAdminData();
+        s.loadNotifications();
       }
+      if (s.view === "analytics") s.loadAnalytics();
+      if (s.view === "privacy") s.loadPrivacy();
     };
-    return () => ws.close();
-  }, [role, loadSellerData, loadNotifications]);
+
+    const unsubscribe = realtimeClient.subscribe({
+      onStateChange: (state) => {
+        setWsConnected(state === "connected");
+      },
+      onReconnect: () => {
+        schedule("reconnect", refreshAuthoritative, 150);
+      },
+      onEvent: (ev) => {
+        const s = realtimeStateRef.current;
+        switch (ev.event_type) {
+          case REALTIME_EVENTS.DEAL_CREATED:
+          case REALTIME_EVENTS.DEAL_UPDATED:
+          case REALTIME_EVENTS.DEAL_DELETED:
+            schedule("deals", () => s.loadDeals());
+            if (s.view === "shops") schedule("shops", () => s.loadShops());
+            if (s.role === "seller") schedule("seller", () => s.loadSellerData());
+            if (s.role === "consumer") schedule("consumer-extras", () => s.loadConsumerExtras());
+            if (s.view === "analytics") schedule("analytics", () => s.loadAnalytics());
+            break;
+          case REALTIME_EVENTS.INVENTORY_CREATED:
+          case REALTIME_EVENTS.INVENTORY_UPDATED:
+          case REALTIME_EVENTS.INVENTORY_DELETED:
+          case REALTIME_EVENTS.BATCH_CREATED:
+          case REALTIME_EVENTS.BATCH_UPDATED:
+            if (s.role === "seller") {
+              schedule("seller", () => s.loadSellerData());
+              if (s.view === "analytics") schedule("analytics", () => s.loadAnalytics());
+            }
+            break;
+          case REALTIME_EVENTS.ORDER_CREATED:
+          case REALTIME_EVENTS.ORDER_UPDATED:
+            if (s.role === "seller") {
+              schedule("seller", () => s.loadSellerData());
+              schedule("notifications", () => s.loadNotifications());
+            } else if (s.role === "consumer") {
+              schedule("consumer-extras", () => s.loadConsumerExtras());
+              schedule("notifications", () => s.loadNotifications());
+            }
+            if (s.view === "analytics") schedule("analytics", () => s.loadAnalytics());
+            break;
+          case REALTIME_EVENTS.PRODUCT_EXPIRY_UPDATED:
+            if (s.role === "consumer") {
+              schedule("consumer-dash", () => s.loadConsumerDashboard());
+              schedule("consumer-products", () => s.loadConsumerProducts());
+              if (s.view === "analytics") schedule("analytics", () => s.loadAnalytics());
+            } else if (s.role === "seller") {
+              schedule("seller", () => s.loadSellerData());
+            }
+            break;
+          case REALTIME_EVENTS.NOTIFICATION_CREATED:
+            if (s.role) schedule("notifications", () => s.loadNotifications());
+            break;
+          case REALTIME_EVENTS.PROFILE_UPDATED:
+            if (s.role) schedule("privacy", () => s.loadPrivacy());
+            if (s.role === "consumer") schedule("consumer-dash", () => s.loadConsumerDashboard());
+            if (s.role === "seller") schedule("seller", () => s.loadSellerData());
+            break;
+        }
+      },
+    });
+
+    realtimeClient.connect(role);
+
+    return () => {
+      unsubscribe();
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+    };
+  }, [role]);
 
   const navItems: NavItem[] = useMemo(() => {
     if (role === "admin") {
@@ -1964,22 +2047,58 @@ export default function App() {
                     >
                       <div className="row-between" style={{ alignItems: "flex-start" }}>
                         <div className="stack-xs flex-1">
-                          <strong className="type-title-small">{n.title}</strong>
+                          <div className="row row-wrap" style={{ gap: 8 }}>
+                            <strong className="type-title-small">{n.title}</strong>
+                            <span className="status-badge neutral">
+                              {n.type.replace(/_/g, " ")}
+                            </span>
+                          </div>
                           <p className="type-body-small">{n.body}</p>
+                          <span className="type-label-small">
+                            {new Date(n.created_at).toLocaleString()}
+                          </span>
                         </div>
-                        {!n.is_read && (
-                          <button
-                            type="button"
-                            className="btn-text btn-sm"
-                            onClick={async () => {
-                              await api.markNotificationRead(n.id);
-                              loadNotifications();
-                            }}
-                          >
-                            <IconCheck size={14} />
-                            Read
-                          </button>
-                        )}
+                        <div className="row" style={{ gap: 6 }}>
+                          {n.reference_type && (
+                            <button
+                              type="button"
+                              className="btn-text btn-sm"
+                              onClick={async () => {
+                                if (!n.is_read) {
+                                  await api.markNotificationRead(n.id);
+                                  loadNotifications();
+                                }
+                                const rt = n.reference_type;
+                                if (rt === "consumer_product" || rt === "consumer_digest") {
+                                  setView("consumer-products");
+                                } else if (rt === "inventory_batch" || rt === "inventory" || rt === "seller_digest") {
+                                  setView("seller-inventory");
+                                } else if (rt === "deal") {
+                                  setView(role === "seller" ? "seller-deals" : "deals");
+                                } else if (rt === "order") {
+                                  setView(role === "seller" ? "seller-dashboard" : "deals");
+                                } else if (rt === "seller_verification") {
+                                  setView("privacy");
+                                }
+                              }}
+                            >
+                              Open
+                            </button>
+                          )}
+                          {!n.is_read && (
+                            <button
+                              type="button"
+                              className="btn-text btn-sm"
+                              onClick={async () => {
+                                await api.markNotificationRead(n.id);
+                                loadNotifications();
+                              }}
+                            >
+                              <IconCheck size={14} />
+                              Read
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -2271,6 +2390,54 @@ export default function App() {
                     </p>
                   </div>
 
+                  <div className="ex-card">
+                    <div className="row-between">
+                      <h3 className="type-title-medium">Pantry health score</h3>
+                      <span className="type-title-small accent-text">
+                        {consumerAnalytics.pantry_health_score ?? 100} / 100
+                      </span>
+                    </div>
+                    <div className="linear-progress">
+                      <div
+                        className="linear-progress-bar"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, consumerAnalytics.pantry_health_score ?? 100))}%`,
+                        }}
+                      />
+                    </div>
+                    {consumerAnalytics.monthly_comparison && (
+                      <p className="type-body-small">
+                        {consumerAnalytics.monthly_comparison.current_month}: {consumerAnalytics.monthly_comparison.consumed_current_month} saved vs {consumerAnalytics.monthly_comparison.consumed_previous_month} last month · ${consumerAnalytics.monthly_comparison.savings_current_month} deal savings
+                      </p>
+                    )}
+                  </div>
+
+                  {consumerAnalytics.expiry_distribution && consumerAnalytics.expiry_distribution.length > 0 && (
+                    <div className="ex-card">
+                      <h3 className="type-title-medium">Expiry distribution</h3>
+                      <SimpleBarChart
+                        items={consumerAnalytics.expiry_distribution.map((b) => ({
+                          label: b.label,
+                          value: b.count,
+                          display: `${b.count}`,
+                        }))}
+                      />
+                    </div>
+                  )}
+
+                  {consumerAnalytics.monthly_trends.length > 0 && (
+                    <div className="ex-card">
+                      <h3 className="type-title-medium">Monthly consumption trends</h3>
+                      <SimpleBarChart
+                        items={consumerAnalytics.monthly_trends.map((t) => ({
+                          label: t.month,
+                          value: t.consumed_count,
+                          display: `${t.consumed_count} saved`,
+                        }))}
+                      />
+                    </div>
+                  )}
+
                   {consumerAnalytics.category_distribution.length > 0 && (
                     <div className="ex-card">
                       <h3 className="type-title-medium">Category distribution</h3>
@@ -2335,6 +2502,73 @@ export default function App() {
                       <span className="metric-value error">${sellerAnalytics.expired_stock_value}</span>
                     </div>
                   </div>
+
+                  <div className="ex-card">
+                    <div className="row-between">
+                      <h3 className="type-title-medium">Inventory health score</h3>
+                      <span className="type-title-small accent-text">
+                        {sellerAnalytics.inventory_health_score ?? 100} / 100
+                      </span>
+                    </div>
+                    <div className="linear-progress">
+                      <div
+                        className="linear-progress-bar"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, sellerAnalytics.inventory_health_score ?? 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="type-body-small">
+                      Total sales: ${sellerAnalytics.total_sales_revenue ?? sellerAnalytics.monthly_sales_total} · {sellerAnalytics.total_orders_count ?? sellerAnalytics.discount_orders_count} order(s) · {sellerAnalytics.unsold_expired_batches_count ?? 0} unsold expired batch(es)
+                    </p>
+                    {sellerAnalytics.monthly_comparison && (
+                      <p className="type-body-small">
+                        {sellerAnalytics.monthly_comparison.current_month} vs {sellerAnalytics.monthly_comparison.previous_month}: ${sellerAnalytics.monthly_comparison.sales_current_month} vs ${sellerAnalytics.monthly_comparison.sales_previous_month} ({sellerAnalytics.monthly_comparison.sales_change_pct}%)
+                      </p>
+                    )}
+                  </div>
+
+                  {sellerAnalytics.monthly_sales.length > 0 && (
+                    <div className="ex-card">
+                      <h3 className="type-title-medium">Monthly sales &amp; revenue trend</h3>
+                      <SimpleBarChart
+                        items={sellerAnalytics.monthly_sales.map((m) => ({
+                          label: m.month,
+                          value: Number(m.sales_revenue) || 0,
+                          display: `$${m.sales_revenue}`,
+                        }))}
+                      />
+                    </div>
+                  )}
+
+                  {sellerAnalytics.deal_performance && sellerAnalytics.deal_performance.length > 0 && (
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Deal</th>
+                            <th>Status</th>
+                            <th>Orders</th>
+                            <th>Views</th>
+                            <th>Conversion</th>
+                            <th>Revenue</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sellerAnalytics.deal_performance.map((d) => (
+                            <tr key={d.deal_id}>
+                              <td>{d.title}</td>
+                              <td>{d.status}</td>
+                              <td>{d.orders_count}</td>
+                              <td>{d.views_count}</td>
+                              <td>{d.conversion_rate_pct}%</td>
+                              <td>${d.revenue}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
 
                   {sellerAnalytics.category_inventory.length > 0 && (
                     <div className="ex-card">
@@ -2423,12 +2657,53 @@ export default function App() {
               {notifPrefs && (
                 <div className="ex-card">
                   <h3 className="type-title-medium">Notification preferences</h3>
+                  <div className="stack-xs" style={{ marginBottom: 8 }}>
+                    <span className="type-title-small">Reminder schedule</span>
+                    <div className="chip-row chip-row-wrap">
+                      {(
+                        [
+                          [7, "7 days"],
+                          [3, "3 days"],
+                          [1, "1 day"],
+                          [0, "Expiry day"],
+                        ] as const
+                      ).map(([day, label]) => {
+                        const active = notifPrefs.reminder_days.includes(day);
+                        return (
+                          <button
+                            key={day}
+                            type="button"
+                            className={`filter-chip ${active ? "active" : ""}`}
+                            onClick={async () => {
+                              const nextSet = new Set(notifPrefs.reminder_days);
+                              if (nextSet.has(day)) {
+                                nextSet.delete(day);
+                              } else {
+                                nextSet.add(day);
+                              }
+                              if (nextSet.size === 0) nextSet.add(0);
+                              const reminder_days = Array.from(nextSet).sort((a, b) => b - a);
+                              setNotifPrefs({ ...notifPrefs, reminder_days });
+                              await api.updateNotificationPreferences({ reminder_days }).catch(() => undefined);
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <div className="stack-sm">
                     {(
                       [
                         ["push_enabled", "Push expiry reminders", "Reminders synced across devices."],
-                        ["daily_digest_enabled", "Daily digest", "Summary of items expiring soon."],
-                        ["deal_updates_enabled", "Saved offer updates", "Price changes and expiration alerts."],
+                        ["daily_digest_enabled", "Daily digest", "Summary of items expiring within 7 days."],
+                        ["deal_updates_enabled", "Deal updates", "Deal expirations, deactivations and alerts."],
+                        ["nearby_deals_enabled", "New nearby deals", "Alerts for near-expiry discounts near you."],
+                        ["saved_offer_alerts_enabled", "Saved offer updates", "Price changes and expiration reminders."],
+                        ...(role === "seller"
+                          ? ([["inventory_warnings_enabled", "Inventory warnings", "Low-stock & critical batch alerts."]] as const)
+                          : ([] as const)),
                       ] as const
                     ).map(([key, title, desc]) => (
                       <label key={key} className="pref-row">

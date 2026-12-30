@@ -33,6 +33,18 @@
             </intent-filter>
         </activity>
 
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="expiryx_expiry_alerts" />
+
+        <service
+            android:name=".notifications.ExpiryXFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- Disable default WorkManager initializer so HiltWorkerFactory is used -->
         <provider
             android:name="androidx.startup.InitializationProvider"

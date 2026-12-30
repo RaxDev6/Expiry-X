@@ -21,6 +21,7 @@ import androidx.navigation.navArgument
 import com.expiryx.core.FirebaseAuthManager
 import com.expiryx.core.SessionManager
 import com.expiryx.core.SessionState
+import com.expiryx.notifications.NotificationDeepLink
 import com.expiryx.scanner.ScanTargetMode
 import com.expiryx.ui.admin.AdminDashboardScreen
 import com.expiryx.ui.auth.AccountOnboardingScreen
@@ -118,7 +119,9 @@ private val sellerTabs = listOf(
 @Composable
 fun ExpiryXAppRoot(
     sessionManager: SessionManager,
-    firebaseAuthManager: FirebaseAuthManager
+    firebaseAuthManager: FirebaseAuthManager,
+    pendingNotificationLink: Pair<String?, String?>? = null,
+    onConsumeNotificationLink: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val session by sessionManager.sessionFlow.collectAsState(initial = null)
@@ -151,6 +154,20 @@ fun ExpiryXAppRoot(
 
     val navBackStack by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStack?.destination?.route
+
+    LaunchedEffect(pendingNotificationLink, currentSession.isAuthenticated, currentSession.role) {
+        if (pendingNotificationLink != null && currentSession.isAuthenticated) {
+            val targetRoute = NotificationDeepLink.resolveRoute(
+                referenceType = pendingNotificationLink.first,
+                referenceId = pendingNotificationLink.second,
+                role = currentSession.role
+            )
+            navController.navigate(targetRoute) {
+                launchSingleTop = true
+            }
+            onConsumeNotificationLink()
+        }
+    }
 
     val activeTabs = when (currentRoute) {
         in consumerTabs.map { it.route } -> consumerTabs
@@ -538,7 +555,16 @@ private fun ExpiryXNavGraph(
         composable(Routes.CONSUMER_ORDERS) {
             ConsumerOrdersScreen(onBack = { navController.popBackStack() })
         }
-        composable(Routes.CONSUMER_NOTIFICATIONS) { NotificationsScreen() }
+        composable(Routes.CONSUMER_NOTIFICATIONS) {
+            NotificationsScreen(
+                onOpenNotification = { refType, refId ->
+                    val route = NotificationDeepLink.resolveRoute(refType, refId, "consumer")
+                    if (route != Routes.CONSUMER_NOTIFICATIONS) {
+                        navController.navigate(route) { launchSingleTop = true }
+                    }
+                }
+            )
+        }
         composable(Routes.CONSUMER_PROFILE) {
             ProfileScreen(
                 onLoggedOut = onLogout,
@@ -618,7 +644,14 @@ private fun ExpiryXNavGraph(
             SellerActivityScreen(onBack = { navController.popBackStack() })
         }
         composable(Routes.SELLER_NOTIFICATIONS) {
-            NotificationsScreen()
+            NotificationsScreen(
+                onOpenNotification = { refType, refId ->
+                    val route = NotificationDeepLink.resolveRoute(refType, refId, "seller")
+                    if (route != Routes.SELLER_NOTIFICATIONS) {
+                        navController.navigate(route) { launchSingleTop = true }
+                    }
+                }
+            )
         }
         composable(Routes.SELLER_EXPIRY) {
             ExpiryManagementScreen(

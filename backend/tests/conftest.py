@@ -5,7 +5,10 @@ os.environ["APP_ENV"] = "test"
 os.environ["SCHEDULER_ENABLED"] = "false"
 os.environ["DATABASE_URL"] = "sqlite:///./test_expiryx.db"
 
+import email_validator
 from fastapi.testclient import TestClient
+
+email_validator.TEST_ENVIRONMENT = True
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker

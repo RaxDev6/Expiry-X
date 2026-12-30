@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from tests.conftest import auth_header, register_consumer, register_seller
 
@@ -8,7 +8,7 @@ def test_consumer_and_seller_analytics_match_real_orders_and_products(client):
     consumer = register_consumer(client, email="p7_consumer@expiryx.test")
     s_headers = auth_header(seller["access_token"])
     c_headers = auth_header(consumer["access_token"])
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
 
     # Consumer tracks two products: 1 consumed, 1 expired
     p1 = client.post(

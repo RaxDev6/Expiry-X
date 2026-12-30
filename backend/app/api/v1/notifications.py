@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.exceptions import NotFoundException
-from app.core.permissions import get_current_user
+from app.core.permissions import get_current_user, require_admin
 from app.models.user import User
 from app.schemas.admin import (
     NotificationPreferenceResponse,
@@ -82,3 +82,12 @@ def update_preferences(
     db: Session = Depends(get_db),
 ) -> NotificationPreferenceResponse:
     return notification_service.update_preferences(db, user.id, payload)
+
+
+@router.post("/trigger-scan", response_model=dict)
+def trigger_reminder_scan(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Admin-only manual trigger for the idempotent expiry/low-stock reminder scan."""
+    return notification_service.run_expiry_notification_scan(db)

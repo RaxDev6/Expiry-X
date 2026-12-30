@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.exceptions import AppException, ForbiddenException, NotFoundException
+from app.core.realtime import EVENT_PROFILE_UPDATED, enqueue_sync_event
 from app.core.security import create_access_token, create_refresh_token, hash_token
 from app.models.enums import UserRole, VerificationStatus
 from app.models.user import (
@@ -217,6 +218,20 @@ def create_profile(
             active_profile_id=profile.id,
         )
     )
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_PROFILE_UPDATED,
+        entity_type="profile",
+        entity_id=profile.id,
+        scope="user",
+        target_user_id=user.id,
+        payload={
+            "user_id": user.id,
+            "profile_id": profile.id,
+            "role": profile.role.value,
+            "action": "created",
+        },
+    )
     db.commit()
     db.refresh(profile)
     db.refresh(user)
@@ -261,6 +276,20 @@ def update_profile_multi(
     if user.role == profile.role:
         _sync_legacy_role_profile(db, user, profile)
 
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_PROFILE_UPDATED,
+        entity_type="profile",
+        entity_id=profile.id,
+        scope="user",
+        target_user_id=user.id,
+        payload={
+            "user_id": user.id,
+            "profile_id": profile.id,
+            "role": profile.role.value,
+            "action": "updated",
+        },
+    )
     db.commit()
     db.refresh(profile)
     return UserProfileResponse.model_validate(profile)
@@ -293,6 +322,20 @@ def switch_active_profile(db: Session, user: User, profile_id: str) -> AuthToken
             expires_at=expires_at,
             active_profile_id=profile.id,
         )
+    )
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_PROFILE_UPDATED,
+        entity_type="profile",
+        entity_id=profile.id,
+        scope="user",
+        target_user_id=user.id,
+        payload={
+            "user_id": user.id,
+            "profile_id": profile.id,
+            "role": profile.role.value,
+            "action": "switched",
+        },
     )
     db.commit()
     db.refresh(user)

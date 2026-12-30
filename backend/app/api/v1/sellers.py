@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.permissions import require_seller
+from app.core.realtime import EVENT_PROFILE_UPDATED, enqueue_sync_event
 from app.models.user import SellerBusiness, SellerProfile, User
 from app.schemas.common import PaginatedResponse
 from app.schemas.seller import (
@@ -144,6 +145,16 @@ def update_seller_profile(
         if payload.description is not None:
             biz.description = payload.description.strip() or None
 
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_PROFILE_UPDATED,
+        entity_type="profile",
+        entity_id=user.id,
+        scope="user",
+        target_user_id=user.id,
+        target_role="seller",
+        payload={"user_id": user.id, "role": "seller", "action": "updated"},
+    )
     db.commit()
     db.refresh(user)
     return _build_seller_profile_response(db, user)

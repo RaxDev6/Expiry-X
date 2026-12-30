@@ -648,6 +648,48 @@ fun ConsumerAnalyticsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                ExpiryXCard {
+                    val health = analytics.pantryHealthScore.coerceIn(0, 100)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Pantry health score", style = MaterialTheme.typography.titleMedium)
+                        Text("$health / 100", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.height(Spacing.sm))
+                    LinearProgressIndicator(
+                        progress = { health / 100f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    analytics.monthlyComparison?.let { mc ->
+                        Spacer(Modifier.height(Spacing.xs))
+                        Text(
+                            "This month (${mc.currentMonth}): ${mc.consumedCurrentMonth} saved, ${mc.expiredCurrentMonth} expired, $${mc.savingsCurrentMonth} saved on deals",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (analytics.expiryDistribution.isNotEmpty()) {
+                    ExpiryXCard {
+                        Text("Expiry distribution", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(Spacing.sm))
+                        SimpleBarChart(
+                            items = analytics.expiryDistribution.map {
+                                ChartBarItem(it.label, it.count.toFloat())
+                            }
+                        )
+                    }
+                }
+                if (analytics.monthlyTrends.isNotEmpty()) {
+                    ExpiryXCard {
+                        Text("Monthly consumption trends", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(Spacing.sm))
+                        SimpleBarChart(
+                            items = analytics.monthlyTrends.map {
+                                ChartBarItem(it.month, it.consumedCount.toFloat())
+                            }
+                        )
+                    }
+                }
                 if (analytics.categoryDistribution.isNotEmpty()) {
                     ExpiryXCard {
                         Text("Category distribution", style = MaterialTheme.typography.titleMedium)

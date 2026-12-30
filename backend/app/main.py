@@ -60,9 +60,9 @@ def create_app() -> FastAPI:
             "Production-oriented REST API for ExpiryX — consumer expiry tracking, "
             "seller batch-based inventory management, near-expiry deal discovery, and administration."
         ),
-        openapi_url=f"{settings.api_v1_prefix}/openapi.json",
-        docs_url="/docs",
-        redoc_url="/redoc",
+        openapi_url=None if settings.is_production else f"{settings.api_v1_prefix}/openapi.json",
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None if settings.is_production else "/redoc",
         lifespan=lifespan,
     )
 

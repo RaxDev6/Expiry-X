@@ -872,6 +872,32 @@ fun SellerAnalyticsScreen(
                     MetricTile("Sales", "$${a.monthlySalesTotal}", Modifier.weight(1f))
                 }
                 ExpiryXCard {
+                    val health = a.inventoryHealthScore.coerceIn(0, 100)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Inventory health score", style = MaterialTheme.typography.titleMedium)
+                        Text("$health / 100", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.height(Spacing.sm))
+                    LinearProgressIndicator(
+                        progress = { health / 100f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(Spacing.xs))
+                    Text(
+                        "${a.unsoldExpiredBatchesCount} unsold expired batch(es) · ${a.totalOrdersCount} order(s)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    a.monthlyComparison?.let { mc ->
+                        Spacer(Modifier.height(Spacing.xs))
+                        Text(
+                            "Month vs prev (${mc.currentMonth} vs ${mc.previousMonth}): $${mc.salesCurrentMonth} vs $${mc.salesPreviousMonth} (${mc.salesChangePct}%)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                ExpiryXCard {
                     Text("Discount performance", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(Spacing.xs))
                     DetailRow("Discount revenue", "$${a.discountRevenue}")
@@ -879,6 +905,18 @@ fun SellerAnalyticsScreen(
                     DetailRow("Conversion rate", "${a.discountConversionRatePct}%")
                     DetailRow("Active offers", a.activeDealsCount.toString())
                     DetailRow("Est. total wastage", "$${a.estimatedWastage}")
+                }
+                if (a.dealPerformance.isNotEmpty()) {
+                    ExpiryXCard {
+                        Text("Top deals performance", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(Spacing.xs))
+                        a.dealPerformance.take(5).forEach { dp ->
+                            DetailRow(
+                                dp.title,
+                                "${dp.ordersCount} orders · $${dp.revenue} · ${dp.conversionRatePct}%"
+                            )
+                        }
+                    }
                 }
                 if (a.monthlySales.isNotEmpty()) {
                     ExpiryXCard {

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 
 from tests.conftest import auth_header, register_consumer
 
@@ -6,7 +6,7 @@ from tests.conftest import auth_header, register_consumer
 def test_consumer_product_crud_and_expiry_status(client):
     consumer = register_consumer(client)
     headers = auth_header(consumer["access_token"])
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
 
     # Expiring today
     p_today = client.post(

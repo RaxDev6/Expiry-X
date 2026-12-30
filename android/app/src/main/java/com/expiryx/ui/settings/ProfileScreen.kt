@@ -20,8 +20,10 @@ import coil.compose.AsyncImage
 import com.expiryx.core.FirebaseAuthManager
 import com.expiryx.core.FirebaseUserInfo
 import com.expiryx.core.NetworkResult
+import com.expiryx.core.RealtimeSyncClient
 import com.expiryx.core.SessionManager
 import com.expiryx.core.SessionState
+import com.expiryx.core.SyncEventTypes
 import com.expiryx.data.remote.dto.NotificationPreferenceDto
 import com.expiryx.data.repository.AuthRepository
 import com.expiryx.data.repository.NotificationRepository
@@ -30,18 +32,23 @@ import com.expiryx.ui.components.ExpiryXSecondaryButton
 import com.expiryx.ui.theme.Spacing
 import com.expiryx.ui.theme.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val authRepository: AuthRepository,
     private val firebaseAuthManager: FirebaseAuthManager,
-    private val notificationRepository: NotificationRepository
+    private val notificationRepository: NotificationRepository,
+    private val realtimeSyncClient: RealtimeSyncClient
 ) : ViewModel() {
 
     val sessionFlow = sessionManager.sessionFlow
@@ -57,7 +64,26 @@ class SettingsViewModel @Inject constructor(
     private val _activeSessionCount = MutableStateFlow<Int?>(null)
     val activeSessionCount: StateFlow<Int?> = _activeSessionCount.asStateFlow()
 
+    private var hasLoadedPrefs = false
+
+    init {
+        viewModelScope.launch {
+            realtimeSyncClient.events
+                .filter { it.eventType == SyncEventTypes.PROFILE_UPDATED }
+                .debounce(300L)
+                .collect {
+                    if (hasLoadedPrefs) loadPrefs()
+                }
+        }
+        viewModelScope.launch {
+            realtimeSyncClient.reconnected.collect {
+                if (hasLoadedPrefs) loadPrefs()
+            }
+        }
+    }
+
     fun loadPrefs() {
+        hasLoadedPrefs = true
         viewModelScope.launch {
             val res = notificationRepository.getPreferences()
             if (res is NetworkResult.Success) _prefs.value = res.data
@@ -117,6 +143,22 @@ class SettingsViewModel @Inject constructor(
 
     fun toggleInventoryWarnings(enabled: Boolean) {
         updatePref { it.copy(inventoryWarningsEnabled = enabled) }
+    }
+
+    fun toggleDailyDigest(enabled: Boolean) {
+        updatePref { it.copy(dailyDigestEnabled = enabled) }
+    }
+
+    fun toggleDealUpdates(enabled: Boolean) {
+        updatePref { it.copy(dealUpdatesEnabled = enabled) }
+    }
+
+    fun toggleReminderDay(day: Int) {
+        val current = _prefs.value ?: return
+        val next = current.reminderDays.toMutableSet()
+        if (!next.remove(day)) next.add(day)
+        if (next.isEmpty()) next.add(0)
+        updatePref { it.copy(reminderDays = next.sortedDescending()) }
     }
 
     private fun updatePref(transform: (NotificationPreferenceDto) -> NotificationPreferenceDto) {
@@ -241,6 +283,48 @@ fun ProfileScreen(
                             )
                         }
                         Switch(checked = p.pushEnabled, onCheckedChange = { viewModel.togglePush(it) })
+                    }
+                    Spacer(Modifier.height(Spacing.xs))
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        listOf(7 to "7d", 3 to "3d", 1 to "1d", 0 to "Today").forEach { (day, label) ->
+                            FilterChip(
+                                selected = day in p.reminderDays,
+                                onClick = { viewModel.toggleReminderDay(day) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.sm))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Daily digest", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "One summary per day of items expiring within 7 days",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = p.dailyDigestEnabled, onCheckedChange = { viewModel.toggleDailyDigest(it) })
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.sm))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Deal updates", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Deal expirations, deactivations and alerts",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = p.dealUpdatesEnabled, onCheckedChange = { viewModel.toggleDealUpdates(it) })
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.sm))
                     Row(

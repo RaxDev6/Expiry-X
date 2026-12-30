@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.firebase import verify_firebase_id_token
-from app.core.realtime import enqueue_sync_event
+from app.core.realtime import EVENT_PROFILE_UPDATED, enqueue_sync_event
 from app.core.exceptions import (
     AppException,
     ConflictException,
@@ -58,6 +58,12 @@ logger = logging.getLogger(__name__)
 
 def _send_otp_email(email: str, subject: str, otp: str) -> None:
     if not settings.smtp_host:
+        if settings.is_production:
+            logger.warning(
+                "SMTP_HOST is not configured in production; OTP email (%s) was not sent.",
+                subject,
+            )
+            return
         logger.info("DEV OTP for %s (%s): %s", email, subject, otp)
         return
     try:
@@ -735,6 +741,19 @@ def verify_email(db: Session, payload: VerifyEmailRequest) -> UserResponse:
 
     token.consumed_at = utc_now()
     user.email_verified = True
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_PROFILE_UPDATED,
+        entity_type="profile",
+        entity_id=user.id,
+        scope="user",
+        target_user_id=user.id,
+        payload={
+            "user_id": user.id,
+            "role": user.role.value,
+            "display_name": user.display_name,
+        },
+    )
     db.commit()
     db.refresh(user)
     return UserResponse.model_validate(user)
@@ -793,6 +812,19 @@ def update_profile(db: Session, user: User, payload: ProfileUpdateRequest) -> Us
         if payload.full_name is not None:
             user.admin_profile.full_name = payload.full_name.strip()
 
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_PROFILE_UPDATED,
+        entity_type="profile",
+        entity_id=user.id,
+        scope="user",
+        target_user_id=user.id,
+        payload={
+            "user_id": user.id,
+            "role": user.role.value,
+            "display_name": user.display_name,
+        },
+    )
     db.commit()
     db.refresh(user)
     return UserResponse.model_validate(user)

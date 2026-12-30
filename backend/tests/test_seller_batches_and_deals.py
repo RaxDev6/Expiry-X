@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from tests.conftest import auth_header, register_consumer, register_seller
 
@@ -6,7 +6,7 @@ from tests.conftest import auth_header, register_consumer, register_seller
 def test_multiple_batches_keep_independent_expiry_dates(client):
     seller = register_seller(client)
     headers = auth_header(seller["access_token"])
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
 
     inv = client.post(
         "/api/v1/seller/inventory",
@@ -52,7 +52,7 @@ def test_expired_batch_cannot_create_deal_and_discount_calculated_server_side(cl
     consumer = register_consumer(client)
     s_headers = auth_header(seller["access_token"])
     c_headers = auth_header(consumer["access_token"])
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
 
     inv = client.post(
         "/api/v1/seller/inventory",

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app.services.notification_service import run_expiry_notification_scan
 from tests.conftest import auth_header, register_consumer
@@ -7,7 +7,7 @@ from tests.conftest import auth_header, register_consumer
 def test_expiry_notifications_are_not_duplicated(client, reset_database):
     consumer = register_consumer(client)
     headers = auth_header(consumer["access_token"])
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
 
     client.post(
         "/api/v1/consumer/products",

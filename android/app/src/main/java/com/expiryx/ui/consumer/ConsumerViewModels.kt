@@ -5,15 +5,19 @@ import androidx.lifecycle.viewModelScope
 import com.expiryx.core.DeviceCoordinates
 import com.expiryx.core.LocationHelper
 import com.expiryx.core.NetworkResult
-import com.expiryx.data.remote.RealtimeSocketClient
+import com.expiryx.core.RealtimeSyncClient
+import com.expiryx.core.SyncEventTypes
 import com.expiryx.data.remote.dto.*
 import com.expiryx.data.repository.ConsumerRepository
 import com.expiryx.data.repository.DealRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -30,16 +34,39 @@ data class ConsumerUiState(
     val savedSuccess: Boolean = false
 )
 
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class ConsumerViewModel @Inject constructor(
-    private val consumerRepository: ConsumerRepository
+    private val consumerRepository: ConsumerRepository,
+    private val realtimeSyncClient: RealtimeSyncClient
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ConsumerUiState())
     val uiState: StateFlow<ConsumerUiState> = _uiState.asStateFlow()
     private var analyticsJob: Job? = null
+    private var hasLoadedDashboard = false
+    private var hasLoadedProducts = false
+
+    init {
+        viewModelScope.launch {
+            realtimeSyncClient.events
+                .filter { it.eventType == SyncEventTypes.PRODUCT_EXPIRY_UPDATED }
+                .debounce(300L)
+                .collect {
+                    if (hasLoadedDashboard) loadDashboard()
+                    if (hasLoadedProducts) loadProducts()
+                }
+        }
+        viewModelScope.launch {
+            realtimeSyncClient.reconnected.collect {
+                if (hasLoadedDashboard) loadDashboard()
+                if (hasLoadedProducts) loadProducts()
+            }
+        }
+    }
 
     fun loadDashboard() {
+        hasLoadedDashboard = true
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             when (val res = consumerRepository.getDashboard()) {
@@ -61,6 +88,7 @@ class ConsumerViewModel @Inject constructor(
         status: String? = null,
         sortBy: String = "expiry_date"
     ) {
+        hasLoadedProducts = true
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             val catsRes = consumerRepository.getCategories()
@@ -218,11 +246,12 @@ data class DiscoverUiState(
     val lastSearch: String? = null
 )
 
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
     private val dealRepository: DealRepository,
     private val locationHelper: LocationHelper,
-    private val realtimeSocketClient: RealtimeSocketClient
+    private val realtimeSyncClient: RealtimeSyncClient
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DiscoverUiState())
@@ -233,16 +262,33 @@ class DiscoverViewModel @Inject constructor(
         if (wsStarted) return
         wsStarted = true
         viewModelScope.launch {
-            realtimeSocketClient.observeMarketplaceEvents().collect { ev ->
-                if (ev.event in setOf("deal_created", "deal_updated", "deal_stock_changed", "deal_deactivated")) {
+            realtimeSyncClient.events
+                .filter {
+                    it.eventType in SyncEventTypes.MARKETPLACE_EVENTS ||
+                        it.eventType in SyncEventTypes.ORDER_EVENTS
+                }
+                .debounce(300L)
+                .collect { ev ->
                     val s = _uiState.value
-                    loadDeals(search = s.lastSearch, categoryId = s.selectedCategoryId, sortBy = s.lastSortBy)
-                    s.selectedDeal?.let { current ->
-                        if (ev.dealId == null || ev.dealId == current.id) {
-                            loadDeal(current.id)
+                    if (ev.eventType in SyncEventTypes.MARKETPLACE_EVENTS) {
+                        loadDeals(search = s.lastSearch, categoryId = s.selectedCategoryId, sortBy = s.lastSortBy)
+                        loadRecommendations()
+                        s.selectedDeal?.let { current ->
+                            if (ev.entityId == null || ev.entityId == current.id) {
+                                loadDeal(current.id)
+                            }
                         }
+                    } else if (ev.eventType in SyncEventTypes.ORDER_EVENTS) {
+                        loadOrders()
                     }
                 }
+        }
+        viewModelScope.launch {
+            realtimeSyncClient.reconnected.collect {
+                val s = _uiState.value
+                loadDeals(search = s.lastSearch, categoryId = s.selectedCategoryId, sortBy = s.lastSortBy)
+                loadRecommendations()
+                if (s.orders.isNotEmpty()) loadOrders()
             }
         }
     }

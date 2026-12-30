@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.permissions import require_consumer
+from app.core.realtime import EVENT_PROFILE_UPDATED, enqueue_sync_event
 from app.models.consumer import ConsumerPreference
 from app.models.enums import ConsumerProductOutcome, ExpiryStatus
 from app.models.user import ConsumerProfile, User
@@ -115,6 +116,16 @@ def update_consumer_profile(
         if payload.manual_location_name is not None:
             pref.manual_location_name = payload.manual_location_name.strip() or None
 
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_PROFILE_UPDATED,
+        entity_type="profile",
+        entity_id=user.id,
+        scope="user",
+        target_user_id=user.id,
+        target_role="consumer",
+        payload={"user_id": user.id, "role": "consumer", "action": "updated"},
+    )
     db.commit()
     db.refresh(user)
     return _build_consumer_profile_response(db, user)

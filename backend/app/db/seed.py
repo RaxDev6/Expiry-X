@@ -65,6 +65,7 @@ def seed_defaults(db: Session) -> None:
                     is_active=True,
                 )
             )
+    db.flush()
 
     for key, value, description in DEFAULT_CONFIGS:
         exists = db.scalar(select(AppConfig).where(AppConfig.key == key))

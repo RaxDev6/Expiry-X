@@ -1,6 +1,6 @@
 """Consumer dashboard, product CRUD, barcode lookup, and analytics service."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import math
 
@@ -8,8 +8,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException, ConflictException, NotFoundException
-from app.core.realtime import enqueue_sync_event
-from app.core.websocket import realtime_hub
+from app.core.realtime import (
+    EVENT_PRODUCT_EXPIRY_UPDATED,
+    enqueue_sync_event,
+)
 from app.models.catalog import Product, ProductCategory
 from app.models.consumer import ConsumerProduct
 from app.models.enums import ConsumerProductOutcome, ExpiryStatus, OrderStatus
@@ -22,9 +24,11 @@ from app.schemas.consumer import (
     ConsumerAnalyticsResponse,
     ConsumerDashboardResponse,
     ConsumerDuplicateCheckResponse,
+    ConsumerMonthlyComparison,
     ConsumerProductCreateRequest,
     ConsumerProductResponse,
     ConsumerProductUpdateRequest,
+    ExpiryDistributionBucket,
     MonthlyTrendPoint,
     UpcomingReminderItem,
 )
@@ -334,20 +338,22 @@ def create_product(
     db.flush()
     enqueue_sync_event(
         db,
-        event_type="consumer_product.created",
+        event_type=EVENT_PRODUCT_EXPIRY_UPDATED,
         entity_type="consumer_product",
         entity_id=item.id,
         scope="user",
         target_user_id=user.id,
-        payload={"id": item.id, "name": item.name, "expiry_date": str(item.expiry_date)},
+        target_role="consumer",
+        payload={
+            "product_id": item.id,
+            "action": "created",
+            "name": item.name,
+            "expiry_date": item.expiry_date.isoformat(),
+            "outcome": item.outcome.value,
+        },
     )
     db.commit()
     db.refresh(item)
-    realtime_hub.broadcast_user(
-        user.id,
-        "consumer_product_created",
-        {"product_id": item.id, "name": item.name, "expiry_date": item.expiry_date.isoformat()},
-    )
     return _to_response(item, user.timezone)
 
 
@@ -395,20 +401,22 @@ def update_product(
 
     enqueue_sync_event(
         db,
-        event_type="consumer_product.updated",
+        event_type=EVENT_PRODUCT_EXPIRY_UPDATED,
         entity_type="consumer_product",
         entity_id=item.id,
         scope="user",
         target_user_id=user.id,
-        payload={"id": item.id, "name": item.name, "expiry_date": str(item.expiry_date)},
+        target_role="consumer",
+        payload={
+            "product_id": item.id,
+            "action": "updated",
+            "name": item.name,
+            "expiry_date": item.expiry_date.isoformat(),
+            "outcome": item.outcome.value,
+        },
     )
     db.commit()
     db.refresh(item)
-    realtime_hub.broadcast_user(
-        user.id,
-        "consumer_product_updated",
-        {"product_id": item.id, "outcome": item.outcome.value},
-    )
     return _to_response(item, user.timezone)
 
 
@@ -423,20 +431,19 @@ def delete_product(db: Session, user: User, product_id: str) -> None:
         raise NotFoundException("Product not found")
     enqueue_sync_event(
         db,
-        event_type="consumer_product.deleted",
+        event_type=EVENT_PRODUCT_EXPIRY_UPDATED,
         entity_type="consumer_product",
         entity_id=item.id,
         scope="user",
         target_user_id=user.id,
-        payload={"id": item.id},
+        target_role="consumer",
+        payload={
+            "product_id": item.id,
+            "action": "deleted",
+        },
     )
     db.delete(item)
     db.commit()
-    realtime_hub.broadcast_user(
-        user.id,
-        "consumer_product_deleted",
-        {"product_id": product_id},
-    )
 
 
 def lookup_barcode(db: Session, user: User, barcode_raw: str) -> BarcodeLookupResponse:
@@ -496,6 +503,9 @@ def get_analytics(
     consumed = 0
     expired_count = 0
     expiring_soon = 0
+    active_total = 0
+    active_expired = 0
+    active_today = 0
     estimated_wastage = Decimal("0")
     estimated_consumed_value = Decimal("0")
     monthly: dict[str, dict[str, int]] = defaultdict(
@@ -504,29 +514,55 @@ def get_analytics(
     cat_map: dict[str, dict[str, Decimal | int]] = defaultdict(
         lambda: {"count": 0, "value": Decimal("0")}
     )
+    dist_buckets: dict[str, dict[str, Decimal | int]] = {
+        "expired": {"count": 0, "value": Decimal("0")},
+        "today": {"count": 0, "value": Decimal("0")},
+        "within_3_days": {"count": 0, "value": Decimal("0")},
+        "within_7_days": {"count": 0, "value": Decimal("0")},
+        "fresh": {"count": 0, "value": Decimal("0")},
+    }
 
     for item in items:
         month_key = item.expiry_date.strftime("%Y-%m")
         status = compute_expiry_status(item.expiry_date, today)
+        rem_days = days_until_expiry(item.expiry_date, today)
+        val = Decimal(item.estimated_value) if item.estimated_value else Decimal("0")
         cat_name = item.category.name if item.category else "Uncategorized"
         cat_map[cat_name]["count"] = int(cat_map[cat_name]["count"]) + 1
         if item.estimated_value:
-            cat_map[cat_name]["value"] = Decimal(cat_map[cat_name]["value"]) + item.estimated_value
+            cat_map[cat_name]["value"] = Decimal(cat_map[cat_name]["value"]) + val
 
         if item.outcome == ConsumerProductOutcome.CONSUMED:
             consumed += 1
             monthly[month_key]["consumed"] += 1
             if item.estimated_value:
-                estimated_consumed_value += Decimal(item.estimated_value)
+                estimated_consumed_value += val
         elif item.outcome == ConsumerProductOutcome.EXPIRED_DISCARDED or status == ExpiryStatus.EXPIRED:
             expired_count += 1
             monthly[month_key]["expired"] += 1
             if item.estimated_value:
-                estimated_wastage += Decimal(item.estimated_value)
+                estimated_wastage += val
+            dist_buckets["expired"]["count"] = int(dist_buckets["expired"]["count"]) + 1
+            dist_buckets["expired"]["value"] = Decimal(dist_buckets["expired"]["value"]) + val
+            if item.outcome == ConsumerProductOutcome.ACTIVE:
+                active_total += 1
+                active_expired += 1
         else:
+            active_total += 1
             monthly[month_key]["expiring"] += 1
             if status in (ExpiryStatus.EXPIRING_SOON, ExpiryStatus.EXPIRING_TODAY):
                 expiring_soon += 1
+            if rem_days == 0:
+                active_today += 1
+                bucket_key = "today"
+            elif rem_days <= 3:
+                bucket_key = "within_3_days"
+            elif rem_days <= 7:
+                bucket_key = "within_7_days"
+            else:
+                bucket_key = "fresh"
+            dist_buckets[bucket_key]["count"] = int(dist_buckets[bucket_key]["count"]) + 1
+            dist_buckets[bucket_key]["value"] = Decimal(dist_buckets[bucket_key]["value"]) + val
 
     # Real savings from non-cancelled marketplace reservations/orders
     order_query = select(Order).where(
@@ -545,6 +581,10 @@ def get_analytics(
     deals = db.scalars(select(Deal).where(Deal.id.in_(deal_ids))).all() if deal_ids else []
     deal_map = {d.id: d for d in deals}
 
+    current_month = today.strftime("%Y-%m")
+    prev_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    savings_by_month: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+
     money_saved = Decimal("0")
     total_discount_spend = Decimal("0")
     for o in orders:
@@ -552,7 +592,9 @@ def get_analytics(
         deal = deal_map.get(o.deal_id) if o.deal_id else None
         if deal:
             per_unit_saved = max(Decimal("0"), Decimal(deal.original_price) - Decimal(o.unit_price))
-            money_saved += per_unit_saved * Decimal(o.quantity)
+            saved = per_unit_saved * Decimal(o.quantity)
+            money_saved += saved
+            savings_by_month[o.created_at.strftime("%Y-%m")] += saved
 
     resolved_count = consumed + expired_count
     waste_reduction_pct = (
@@ -560,6 +602,16 @@ def get_analytics(
         if resolved_count > 0
         else Decimal("0.00")
     )
+
+    # Pantry health score (0-100):
+    # 60% weight on waste-free consumption ratio, 40% weight on active non-expired/non-today freshness.
+    waste_free_ratio = (consumed / resolved_count) if resolved_count > 0 else 1.0
+    active_fresh_ratio = (
+        (active_total - active_expired - active_today) / active_total
+        if active_total > 0
+        else 1.0
+    )
+    pantry_health_score = int(round(max(0.0, min(100.0, 100.0 * (0.60 * waste_free_ratio + 0.40 * active_fresh_ratio)))))
 
     trends = [
         MonthlyTrendPoint(
@@ -578,10 +630,37 @@ def get_analytics(
         )
         for cat, vals in sorted(cat_map.items(), key=lambda kv: int(kv[1]["count"]), reverse=True)
     ]
+    expiry_labels = [
+        ("expired", "Expired"),
+        ("today", "Expiring today"),
+        ("within_3_days", "1-3 days"),
+        ("within_7_days", "4-7 days"),
+        ("fresh", "Fresh (8+ days)"),
+    ]
+    expiry_distribution = [
+        ExpiryDistributionBucket(
+            bucket=key,
+            label=label,
+            count=int(dist_buckets[key]["count"]),
+            estimated_value=Decimal(dist_buckets[key]["value"]).quantize(Decimal("0.01")),
+        )
+        for key, label in expiry_labels
+    ]
+    monthly_comparison = ConsumerMonthlyComparison(
+        current_month=current_month,
+        previous_month=prev_month,
+        consumed_current_month=monthly.get(current_month, {}).get("consumed", 0),
+        consumed_previous_month=monthly.get(prev_month, {}).get("consumed", 0),
+        expired_current_month=monthly.get(current_month, {}).get("expired", 0),
+        expired_previous_month=monthly.get(prev_month, {}).get("expired", 0),
+        savings_current_month=savings_by_month[current_month].quantize(Decimal("0.01")),
+        savings_previous_month=savings_by_month[prev_month].quantize(Decimal("0.01")),
+    )
 
     return ConsumerAnalyticsResponse(
         total_tracked=len(items),
         consumed_before_expiry=consumed,
+        products_saved_from_expiry=consumed,
         expired_count=expired_count,
         active_expiring_soon=expiring_soon,
         estimated_wastage=estimated_wastage.quantize(Decimal("0.01")),
@@ -590,8 +669,11 @@ def get_analytics(
         total_discount_spend=total_discount_spend.quantize(Decimal("0.01")),
         estimated_value_consumed=estimated_consumed_value.quantize(Decimal("0.01")),
         waste_reduction_rate_pct=waste_reduction_pct,
+        pantry_health_score=pantry_health_score,
         date_from=start_date,
         date_to=end_date,
         monthly_trends=trends[-12:],
         category_distribution=distribution,
+        expiry_distribution=expiry_distribution,
+        monthly_comparison=monthly_comparison,
     )

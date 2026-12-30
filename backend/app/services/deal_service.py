@@ -6,7 +6,13 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException, ForbiddenException, NotFoundException
-from app.core.websocket import realtime_hub
+from app.core.realtime import (
+    EVENT_BATCH_UPDATED,
+    EVENT_DEAL_UPDATED,
+    EVENT_ORDER_CREATED,
+    EVENT_ORDER_UPDATED,
+    enqueue_sync_event,
+)
 from app.models.consumer import ConsumerPreference, Favorite, RecentlyViewedDeal
 from app.models.enums import (
     BatchEventType,
@@ -91,14 +97,17 @@ def _deactivate_stale_deals(db: Session) -> None:
             deal.status = new_status
             deal.deactivation_reason = reason
             deactivated.append((deal.id, new_status.value))
+            enqueue_sync_event(
+                db,
+                event_type=EVENT_DEAL_UPDATED,
+                entity_type="deal",
+                entity_id=deal.id,
+                scope="marketplace",
+                payload={"deal_id": deal.id, "status": new_status.value, "action": "deactivated"},
+            )
 
     if deactivated:
         db.commit()
-        for deal_id, st in deactivated:
-            realtime_hub.broadcast_marketplace(
-                "deal_deactivated",
-                {"deal_id": deal_id, "status": st},
-            )
 
 
 def _is_deal_live_and_valid(deal: Deal, today, now, policy_map) -> bool:
@@ -791,23 +800,67 @@ def create_order(db: Session, user: User, payload: OrderCreateRequest) -> OrderR
         reference_type="order",
         reference_id=order.id,
     )
-    db.commit()
-    db.refresh(order)
-
-    # Real-time sync to marketplace and seller
-    realtime_hub.broadcast_marketplace(
-        "deal_stock_changed" if deal.status == DealStatus.ACTIVE else "deal_deactivated",
-        {
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_DEAL_UPDATED,
+        entity_type="deal",
+        entity_id=deal.id,
+        scope="marketplace",
+        payload={
             "deal_id": deal.id,
             "available_quantity": str(deal.available_quantity),
             "status": deal.status.value,
+            "action": "stock_changed" if deal.status == DealStatus.ACTIVE else "deactivated",
         },
     )
-    realtime_hub.broadcast_user(
-        deal.seller_user_id,
-        "order_created",
-        {"order_id": order.id, "deal_id": deal.id, "total_price": str(total_price)},
+    if deal.batch_id:
+        enqueue_sync_event(
+            db,
+            event_type=EVENT_BATCH_UPDATED,
+            entity_type="batch",
+            entity_id=deal.batch_id,
+            scope="user",
+            target_user_id=deal.seller_user_id,
+            target_role="seller",
+            payload={
+                "batch_id": deal.batch_id,
+                "inventory_id": deal.inventory_id,
+                "deal_id": deal.id,
+                "action": "order_reserved",
+            },
+        )
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_ORDER_CREATED,
+        entity_type="order",
+        entity_id=order.id,
+        scope="user",
+        target_user_id=deal.seller_user_id,
+        target_role="seller",
+        payload={
+            "order_id": order.id,
+            "deal_id": deal.id,
+            "status": order.status.value,
+            "total_price": str(total_price),
+        },
     )
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_ORDER_CREATED,
+        entity_type="order",
+        entity_id=order.id,
+        scope="user",
+        target_user_id=user.id,
+        target_role="consumer",
+        payload={
+            "order_id": order.id,
+            "deal_id": deal.id,
+            "status": order.status.value,
+            "total_price": str(total_price),
+        },
+    )
+    db.commit()
+    db.refresh(order)
     return _order_to_response(db, order)
 
 
@@ -921,18 +974,65 @@ def update_order_status(
         reference_type="order",
         reference_id=order.id,
     )
-    db.commit()
-    db.refresh(order)
-
     if restored_deal:
-        realtime_hub.broadcast_marketplace(
-            "deal_stock_changed",
-            {
+        enqueue_sync_event(
+            db,
+            event_type=EVENT_DEAL_UPDATED,
+            entity_type="deal",
+            entity_id=restored_deal.id,
+            scope="marketplace",
+            payload={
                 "deal_id": restored_deal.id,
                 "available_quantity": str(restored_deal.available_quantity),
                 "status": restored_deal.status.value,
+                "action": "stock_changed",
             },
         )
+        if restored_deal.batch_id:
+            enqueue_sync_event(
+                db,
+                event_type=EVENT_BATCH_UPDATED,
+                entity_type="batch",
+                entity_id=restored_deal.batch_id,
+                scope="user",
+                target_user_id=order.seller_user_id,
+                target_role="seller",
+                payload={
+                    "batch_id": restored_deal.batch_id,
+                    "inventory_id": restored_deal.inventory_id,
+                    "action": "order_cancelled_restored",
+                },
+            )
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_ORDER_UPDATED,
+        entity_type="order",
+        entity_id=order.id,
+        scope="user",
+        target_user_id=order.seller_user_id,
+        target_role="seller",
+        payload={
+            "order_id": order.id,
+            "deal_id": order.deal_id,
+            "status": order.status.value,
+        },
+    )
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_ORDER_UPDATED,
+        entity_type="order",
+        entity_id=order.id,
+        scope="user",
+        target_user_id=order.consumer_user_id,
+        target_role="consumer",
+        payload={
+            "order_id": order.id,
+            "deal_id": order.deal_id,
+            "status": order.status.value,
+        },
+    )
+    db.commit()
+    db.refresh(order)
     return _order_to_response(db, order)
 
 

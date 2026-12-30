@@ -1,6 +1,6 @@
 """Seller dashboard, batch-based inventory, expiry buckets, deals, and analytics service."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import math
 
@@ -8,7 +8,18 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException, ConflictException, ForbiddenException, NotFoundException
-from app.core.websocket import realtime_hub
+from app.core.realtime import (
+    EVENT_BATCH_CREATED,
+    EVENT_BATCH_UPDATED,
+    EVENT_DEAL_CREATED,
+    EVENT_DEAL_DELETED,
+    EVENT_DEAL_UPDATED,
+    EVENT_INVENTORY_CREATED,
+    EVENT_INVENTORY_DELETED,
+    EVENT_INVENTORY_UPDATED,
+    EVENT_PRODUCT_EXPIRY_UPDATED,
+    enqueue_sync_event,
+)
 from app.models.catalog import Product, ProductCategory
 from app.models.consumer import ConsumerPreference, Favorite
 from app.models.enums import (
@@ -44,7 +55,9 @@ from app.schemas.seller import (
     SellerBarcodeLookupResponse,
     SellerCategoryValuePoint,
     SellerDashboardResponse,
+    SellerDealPerformanceItem,
     SellerExpiryBucketsResponse,
+    SellerMonthlyComparison,
     SellerMonthlySalePoint,
     SellerSummaryResponse,
 )
@@ -170,9 +183,18 @@ def _sync_deals_for_batch(db: Session, batch: InventoryBatch, today) -> None:
             else:
                 deal.status = DealStatus.EXPIRED
                 deal.deactivation_reason = safety_reason or "Underlying batch expired or was removed"
-            realtime_hub.broadcast_marketplace(
-                "deal_deactivated",
-                {"deal_id": deal.id, "status": deal.status.value, "reason": deal.deactivation_reason},
+            enqueue_sync_event(
+                db,
+                event_type=EVENT_DEAL_UPDATED,
+                entity_type="deal",
+                entity_id=deal.id,
+                scope="marketplace",
+                payload={
+                    "deal_id": deal.id,
+                    "status": deal.status.value,
+                    "reason": deal.deactivation_reason,
+                    "action": "deactivated",
+                },
             )
             _notify_favoriters_of_deal_change(
                 db,
@@ -187,18 +209,31 @@ def _sync_deals_for_batch(db: Session, batch: InventoryBatch, today) -> None:
             if valid_until and valid_until <= now:
                 deal.status = DealStatus.EXPIRED
                 deal.deactivation_reason = "Listing validity ended"
-                realtime_hub.broadcast_marketplace(
-                    "deal_deactivated",
-                    {"deal_id": deal.id, "status": deal.status.value},
+                enqueue_sync_event(
+                    db,
+                    event_type=EVENT_DEAL_UPDATED,
+                    entity_type="deal",
+                    entity_id=deal.id,
+                    scope="marketplace",
+                    payload={
+                        "deal_id": deal.id,
+                        "status": deal.status.value,
+                        "action": "deactivated",
+                    },
                 )
             else:
-                realtime_hub.broadcast_marketplace(
-                    "deal_stock_changed",
-                    {
+                enqueue_sync_event(
+                    db,
+                    event_type=EVENT_DEAL_UPDATED,
+                    entity_type="deal",
+                    entity_id=deal.id,
+                    scope="marketplace",
+                    payload={
                         "deal_id": deal.id,
                         "available_quantity": str(deal.available_quantity),
                         "expiry_date": deal.expiry_date.isoformat(),
                         "status": deal.status.value,
+                        "action": "stock_changed",
                     },
                 )
 
@@ -211,7 +246,7 @@ def _notify_favoriters_of_deal_change(
     ).all()
     for consumer_id in set(fav_users):
         pref = get_or_create_preferences(db, consumer_id)
-        if not pref.saved_offer_alerts_enabled:
+        if not (pref.saved_offer_alerts_enabled and pref.deal_updates_enabled):
             continue
         create_notification(
             db,
@@ -239,7 +274,7 @@ def _notify_nearby_consumers_of_new_deal(
     ).all()
     for c_pref in consumer_prefs:
         n_pref = get_or_create_preferences(db, c_pref.user_id)
-        if not n_pref.nearby_deals_enabled:
+        if not (n_pref.nearby_deals_enabled and n_pref.deal_updates_enabled):
             continue
         radius = min(n_pref.deal_radius_km or 10.0, c_pref.search_radius_km or 10.0)
         dist = haversine_km(
@@ -530,7 +565,33 @@ def create_inventory_item(
                 note=f"Initial batch {batch.batch_number} added",
             )
         )
+        enqueue_sync_event(
+            db,
+            event_type=EVENT_BATCH_CREATED,
+            entity_type="batch",
+            entity_id=batch.id,
+            scope="user",
+            target_user_id=user.id,
+            target_role="seller",
+            payload={
+                "batch_id": batch.id,
+                "inventory_id": inv.id,
+                "batch_number": batch.batch_number,
+                "expiry_date": batch.expiry_date.isoformat(),
+                "quantity": str(batch.quantity),
+            },
+        )
 
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_INVENTORY_CREATED,
+        entity_type="inventory",
+        entity_id=inv.id,
+        scope="user",
+        target_user_id=user.id,
+        target_role="seller",
+        payload={"inventory_id": inv.id, "name": inv.name},
+    )
     db.commit()
     db.refresh(inv)
     return _inventory_to_response(inv, user.timezone)
@@ -575,6 +636,16 @@ def update_inventory_item(
     if payload.low_stock_threshold is not None:
         inv.low_stock_threshold = payload.low_stock_threshold
 
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_INVENTORY_UPDATED,
+        entity_type="inventory",
+        entity_id=inv.id,
+        scope="user",
+        target_user_id=user.id,
+        target_role="seller",
+        payload={"inventory_id": inv.id, "name": inv.name},
+    )
     db.commit()
     db.refresh(inv)
     return _inventory_to_response(inv, user.timezone)
@@ -586,6 +657,17 @@ def delete_inventory_item(db: Session, user: User, inventory_id: str) -> None:
     )
     if inv is None:
         raise NotFoundException("Inventory item not found")
+    deleted_id = inv.id
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_INVENTORY_DELETED,
+        entity_type="inventory",
+        entity_id=deleted_id,
+        scope="user",
+        target_user_id=user.id,
+        target_role="seller",
+        payload={"inventory_id": deleted_id},
+    )
     db.delete(inv)
     db.commit()
 
@@ -659,6 +741,22 @@ def create_batch(
             note=f"Added batch {batch.batch_number} expiring {batch.expiry_date.isoformat()}",
         )
     )
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_BATCH_CREATED,
+        entity_type="batch",
+        entity_id=batch.id,
+        scope="user",
+        target_user_id=user.id,
+        target_role="seller",
+        payload={
+            "batch_id": batch.id,
+            "inventory_id": inv.id,
+            "batch_number": batch.batch_number,
+            "expiry_date": batch.expiry_date.isoformat(),
+            "quantity": str(batch.quantity),
+        },
+    )
     db.commit()
     db.refresh(batch)
     return _batch_to_response(batch, user.timezone)
@@ -691,7 +789,10 @@ def update_batch(
     if payload.manufacturing_date is not None:
         batch.manufacturing_date = payload.manufacturing_date
     if payload.expiry_date is not None:
+        expiry_changed = payload.expiry_date != batch.expiry_date
         batch.expiry_date = payload.expiry_date
+    else:
+        expiry_changed = False
     if batch.manufacturing_date and batch.expiry_date < batch.manufacturing_date:
         raise AppException("Expiry date cannot precede manufacturing date", status_code=422)
     if payload.purchase_price is not None:
@@ -717,13 +818,40 @@ def update_batch(
     today = local_today(user.timezone)
     batch.stock_status = _recompute_batch_status(batch, today, batch.inventory.low_stock_threshold)
     _sync_deals_for_batch(db, batch, today)
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_BATCH_UPDATED,
+        entity_type="batch",
+        entity_id=batch.id,
+        scope="user",
+        target_user_id=user.id,
+        target_role="seller",
+        payload={
+            "batch_id": batch.id,
+            "inventory_id": batch.inventory_id,
+            "quantity": str(batch.quantity),
+            "expiry_date": batch.expiry_date.isoformat(),
+            "stock_status": batch.stock_status.value,
+        },
+    )
+    if expiry_changed:
+        enqueue_sync_event(
+            db,
+            event_type=EVENT_PRODUCT_EXPIRY_UPDATED,
+            entity_type="batch",
+            entity_id=batch.id,
+            scope="user",
+            target_user_id=user.id,
+            target_role="seller",
+            payload={
+                "batch_id": batch.id,
+                "inventory_id": batch.inventory_id,
+                "expiry_date": batch.expiry_date.isoformat(),
+                "action": "updated",
+            },
+        )
     db.commit()
     db.refresh(batch)
-    realtime_hub.broadcast_user(
-        user.id,
-        "intelligence_refreshed",
-        {"batch_id": batch.id, "inventory_id": batch.inventory_id},
-    )
     return _batch_to_response(batch, user.timezone)
 
 
@@ -784,6 +912,22 @@ def apply_batch_action(
             revenue_impact=revenue,
             note=payload.note or f"Marked {qty} as {payload.action}",
         )
+    )
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_BATCH_UPDATED,
+        entity_type="batch",
+        entity_id=batch.id,
+        scope="user",
+        target_user_id=user.id,
+        target_role="seller",
+        payload={
+            "batch_id": batch.id,
+            "inventory_id": batch.inventory_id,
+            "action": payload.action,
+            "quantity": str(batch.quantity),
+            "stock_status": batch.stock_status.value,
+        },
     )
     db.commit()
     db.refresh(batch)
@@ -965,20 +1109,25 @@ def create_deal(db: Session, user: User, payload: DealCreateRequest) -> DealResp
         )
     )
     _notify_nearby_consumers_of_new_deal(db, user, deal)
-    db.commit()
-    db.refresh(deal)
-
-    realtime_hub.broadcast_marketplace(
-        "deal_created",
-        {
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_DEAL_CREATED,
+        entity_type="deal",
+        entity_id=deal.id,
+        scope="marketplace",
+        payload={
             "deal_id": deal.id,
             "title": deal.title,
             "seller_user_id": deal.seller_user_id,
             "discounted_price": str(deal.discounted_price),
             "discount_percentage": str(deal.discount_percentage),
+            "available_quantity": str(deal.available_quantity),
+            "expiry_date": deal.expiry_date.isoformat(),
             "status": deal.status.value,
         },
     )
+    db.commit()
+    db.refresh(deal)
     return _deal_to_response(deal, user, policy_map)
 
 
@@ -1096,18 +1245,22 @@ def update_deal(
             body=f"Now ${deal.discounted_price} ({deal.discount_percentage}% off).",
         )
 
-    db.commit()
-    db.refresh(deal)
-
-    realtime_hub.broadcast_marketplace(
-        "deal_deactivated" if deal.status != DealStatus.ACTIVE else "deal_updated",
-        {
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_DEAL_UPDATED,
+        entity_type="deal",
+        entity_id=deal.id,
+        scope="marketplace",
+        payload={
             "deal_id": deal.id,
             "status": deal.status.value,
             "discounted_price": str(deal.discounted_price),
             "available_quantity": str(deal.available_quantity),
+            "action": "deactivated" if deal.status != DealStatus.ACTIVE else "updated",
         },
     )
+    db.commit()
+    db.refresh(deal)
     return _deal_to_response(deal, user, policy_map)
 
 
@@ -1148,6 +1301,7 @@ def get_analytics(
     products_sold = Decimal("0")
     expired_units = Decimal("0")
     expired_stock_value = Decimal("0")
+    unsold_expired_batches = 0
     approaching_batches = 0
     approaching_units = Decimal("0")
     approaching_value = Decimal("0")
@@ -1170,6 +1324,7 @@ def get_analytics(
                 approaching_value += val
         products_sold += b.sold_quantity
         if b.expiry_date < today and b.quantity > 0 and b.stock_status != StockStatus.REMOVED:
+            unsold_expired_batches += 1
             expired_units += b.quantity
             ev = b.quantity * b.purchase_price
             expired_stock_value += ev
@@ -1194,7 +1349,15 @@ def get_analytics(
     discount_units_sold = sum((Decimal(o.quantity) for o in orders), Decimal("0"))
     discount_revenue = sum((Decimal(o.total_price) for o in orders), Decimal("0"))
     estimated_losses_prevented = Decimal("0")
+    orders_by_deal: dict[str, dict[str, Decimal | int]] = defaultdict(
+        lambda: {"count": 0, "revenue": Decimal("0")}
+    )
+    orders_by_month: dict[str, int] = defaultdict(int)
     for o in orders:
+        orders_by_month[o.created_at.strftime("%Y-%m")] += 1
+        if o.deal_id:
+            orders_by_deal[o.deal_id]["count"] = int(orders_by_deal[o.deal_id]["count"]) + 1
+            orders_by_deal[o.deal_id]["revenue"] = Decimal(orders_by_deal[o.deal_id]["revenue"]) + Decimal(o.total_price)
         batch = batch_by_id.get(o.batch_id) if o.batch_id else None
         if batch:
             estimated_losses_prevented += Decimal(o.quantity) * Decimal(batch.purchase_price)
@@ -1215,12 +1378,72 @@ def get_analytics(
         Decimal("0"),
     )
 
+    # Inventory health score (0-100):
+    # Penalize expired stock value at 100% and 7-day near-expiry value at 50% relative to active inventory value.
+    if inv_val > 0:
+        at_risk_weighted = expired_stock_value + (approaching_value * Decimal("0.5"))
+        penalty_ratio = min(Decimal("1"), at_risk_weighted / inv_val)
+        inventory_health_score = int(round(max(0.0, min(100.0, float((Decimal("1") - penalty_ratio) * Decimal("100"))))))
+    else:
+        inventory_health_score = 100
+
+    deal_perf_items = []
+    for d in deals:
+        o_stats = orders_by_deal.get(d.id, {"count": 0, "revenue": Decimal("0")})
+        o_cnt = int(o_stats["count"])
+        o_rev = Decimal(o_stats["revenue"]).quantize(Decimal("0.01"))
+        views = d.views_count or 0
+        conv = (
+            (Decimal(o_cnt) / Decimal(views) * Decimal("100")).quantize(Decimal("0.01"))
+            if views > 0
+            else Decimal("0.00")
+        )
+        deal_perf_items.append(
+            SellerDealPerformanceItem(
+                deal_id=d.id,
+                title=d.title,
+                status=d.status.value,
+                views_count=views,
+                saves_count=d.saves_count or 0,
+                orders_count=o_cnt,
+                revenue=o_rev,
+                conversion_rate_pct=conv,
+            )
+        )
+    deal_perf_items.sort(key=lambda item: (item.revenue, item.orders_count, item.views_count), reverse=True)
+
+    current_month = today.strftime("%Y-%m")
+    prev_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    sales_cur = monthly.get(current_month, {}).get("sales", Decimal("0"))
+    sales_prev = monthly.get(prev_month, {}).get("sales", Decimal("0"))
+    if sales_prev > 0:
+        sales_change_pct = ((sales_cur - sales_prev) / sales_prev * Decimal("100")).quantize(Decimal("0.01"))
+    elif sales_cur > 0:
+        sales_change_pct = Decimal("100.00")
+    else:
+        sales_change_pct = Decimal("0.00")
+
+    monthly_comparison = SellerMonthlyComparison(
+        current_month=current_month,
+        previous_month=prev_month,
+        sales_current_month=sales_cur.quantize(Decimal("0.01")),
+        sales_previous_month=sales_prev.quantize(Decimal("0.01")),
+        sales_change_pct=sales_change_pct,
+        orders_current_month=orders_by_month.get(current_month, 0),
+        orders_previous_month=orders_by_month.get(prev_month, 0),
+        wastage_current_month=monthly.get(current_month, {}).get("wastage", Decimal("0")).quantize(Decimal("0.01")),
+        wastage_previous_month=monthly.get(prev_month, {}).get("wastage", Decimal("0")).quantize(Decimal("0.01")),
+    )
+
     return SellerAnalyticsResponse(
         inventory_valuation=inv_val.quantize(Decimal("0.01")),
         monthly_sales_total=monthly_sales_total.quantize(Decimal("0.01")),
+        total_sales_revenue=monthly_sales_total.quantize(Decimal("0.01")),
+        total_orders_count=len(orders),
         products_sold=products_sold,
         expired_inventory_units=expired_units,
         expired_stock_value=expired_stock_value.quantize(Decimal("0.01")),
+        unsold_expired_batches_count=unsold_expired_batches,
         estimated_wastage=wastage.quantize(Decimal("0.01")),
         approaching_expiry_batches=approaching_batches,
         approaching_expiry_units=approaching_units,
@@ -1234,6 +1457,7 @@ def get_analytics(
         discount_conversion_rate_pct=discount_conv_pct,
         active_deals_count=len(active_deals),
         total_discount_savings_offered=total_discount_offered.quantize(Decimal("0.01")),
+        inventory_health_score=inventory_health_score,
         date_from=start_date,
         date_to=end_date,
         monthly_sales=[
@@ -1253,6 +1477,8 @@ def get_analytics(
             )
             for cat, v in sorted(cat_map.items(), key=lambda kv: kv[1]["val"], reverse=True)
         ],
+        deal_performance=deal_perf_items[:10],
+        monthly_comparison=monthly_comparison,
     )
 
 
@@ -1497,6 +1723,15 @@ def delete_deal(db: Session, user: User, deal_id: str) -> None:
     deal = db.scalar(select(Deal).where(Deal.id == deal_id, Deal.seller_user_id == user.id))
     if deal is None:
         raise NotFoundException("Deal not found")
+    deleted_id = deal.id
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_DEAL_DELETED,
+        entity_type="deal",
+        entity_id=deleted_id,
+        scope="marketplace",
+        payload={"deal_id": deleted_id},
+    )
     db.delete(deal)
     db.commit()
 
@@ -1507,6 +1742,14 @@ def cleanup_expired_deals(db: Session, user: User) -> DealCleanupResponse:
     removed = 0
     for d in deals:
         if d.status in (DealStatus.EXPIRED, DealStatus.SOLD_OUT) or d.expiry_date < today:
+            enqueue_sync_event(
+                db,
+                event_type=EVENT_DEAL_DELETED,
+                entity_type="deal",
+                entity_id=d.id,
+                scope="marketplace",
+                payload={"deal_id": d.id},
+            )
             db.delete(d)
             removed += 1
     db.commit()

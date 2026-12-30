@@ -158,12 +158,38 @@ data class SellerCategoryValueDto(
     val value: String
 )
 
+data class SellerDealPerformanceDto(
+    @SerializedName("deal_id") val dealId: String,
+    val title: String,
+    val status: String,
+    @SerializedName("views_count") val viewsCount: Int = 0,
+    @SerializedName("saves_count") val savesCount: Int = 0,
+    @SerializedName("orders_count") val ordersCount: Int = 0,
+    val revenue: String = "0.00",
+    @SerializedName("conversion_rate_pct") val conversionRatePct: String = "0.00"
+)
+
+data class SellerMonthlyComparisonDto(
+    @SerializedName("current_month") val currentMonth: String,
+    @SerializedName("previous_month") val previousMonth: String,
+    @SerializedName("sales_current_month") val salesCurrentMonth: String = "0.00",
+    @SerializedName("sales_previous_month") val salesPreviousMonth: String = "0.00",
+    @SerializedName("sales_change_pct") val salesChangePct: String = "0.00",
+    @SerializedName("orders_current_month") val ordersCurrentMonth: Int = 0,
+    @SerializedName("orders_previous_month") val ordersPreviousMonth: Int = 0,
+    @SerializedName("wastage_current_month") val wastageCurrentMonth: String = "0.00",
+    @SerializedName("wastage_previous_month") val wastagePreviousMonth: String = "0.00"
+)
+
 data class SellerAnalyticsDto(
     @SerializedName("inventory_valuation") val inventoryValuation: String,
     @SerializedName("monthly_sales_total") val monthlySalesTotal: String,
+    @SerializedName("total_sales_revenue") val totalSalesRevenue: String = "0.00",
+    @SerializedName("total_orders_count") val totalOrdersCount: Int = 0,
     @SerializedName("products_sold") val productsSold: String,
     @SerializedName("expired_inventory_units") val expiredInventoryUnits: String,
     @SerializedName("expired_stock_value") val expiredStockValue: String = "0.00",
+    @SerializedName("unsold_expired_batches_count") val unsoldExpiredBatchesCount: Int = 0,
     @SerializedName("estimated_wastage") val estimatedWastage: String,
     @SerializedName("approaching_expiry_batches") val approachingExpiryBatches: Int = 0,
     @SerializedName("approaching_expiry_units") val approachingExpiryUnits: String = "0",
@@ -177,8 +203,11 @@ data class SellerAnalyticsDto(
     @SerializedName("discount_conversion_rate_pct") val discountConversionRatePct: String = "0.00",
     @SerializedName("active_deals_count") val activeDealsCount: Int,
     @SerializedName("total_discount_savings_offered") val totalDiscountSavingsOffered: String,
+    @SerializedName("inventory_health_score") val inventoryHealthScore: Int = 100,
     @SerializedName("monthly_sales") val monthlySales: List<SellerMonthlySaleDto>,
-    @SerializedName("category_inventory") val categoryInventory: List<SellerCategoryValueDto>
+    @SerializedName("category_inventory") val categoryInventory: List<SellerCategoryValueDto>,
+    @SerializedName("deal_performance") val dealPerformance: List<SellerDealPerformanceDto> = emptyList(),
+    @SerializedName("monthly_comparison") val monthlyComparison: SellerMonthlyComparisonDto? = null
 )
 
 data class DealDto(

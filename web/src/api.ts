@@ -51,7 +51,7 @@ export function clearSession() {
 
 let refreshInFlight: Promise<boolean> | null = null;
 
-async function tryRefreshToken(): Promise<boolean> {
+export async function tryRefreshToken(): Promise<boolean> {
   const refreshToken = localStorage.getItem("expiryx_refresh_token");
   if (!refreshToken) return false;
   if (!refreshInFlight) {

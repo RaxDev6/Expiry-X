@@ -72,9 +72,28 @@ data class CategoryCountPointDto(
     @SerializedName("estimated_value") val estimatedValue: String
 )
 
+data class ExpiryDistributionBucketDto(
+    val bucket: String,
+    val label: String,
+    val count: Int,
+    @SerializedName("estimated_value") val estimatedValue: String = "0.00"
+)
+
+data class ConsumerMonthlyComparisonDto(
+    @SerializedName("current_month") val currentMonth: String,
+    @SerializedName("previous_month") val previousMonth: String,
+    @SerializedName("consumed_current_month") val consumedCurrentMonth: Int = 0,
+    @SerializedName("consumed_previous_month") val consumedPreviousMonth: Int = 0,
+    @SerializedName("expired_current_month") val expiredCurrentMonth: Int = 0,
+    @SerializedName("expired_previous_month") val expiredPreviousMonth: Int = 0,
+    @SerializedName("savings_current_month") val savingsCurrentMonth: String = "0.00",
+    @SerializedName("savings_previous_month") val savingsPreviousMonth: String = "0.00"
+)
+
 data class ConsumerAnalyticsDto(
     @SerializedName("total_tracked") val totalTracked: Int,
     @SerializedName("consumed_before_expiry") val consumedBeforeExpiry: Int,
+    @SerializedName("products_saved_from_expiry") val productsSavedFromExpiry: Int = 0,
     @SerializedName("expired_count") val expiredCount: Int,
     @SerializedName("active_expiring_soon") val activeExpiringSoon: Int = 0,
     @SerializedName("estimated_wastage") val estimatedWastage: String,
@@ -83,8 +102,11 @@ data class ConsumerAnalyticsDto(
     @SerializedName("total_discount_spend") val totalDiscountSpend: String = "0.00",
     @SerializedName("estimated_value_consumed") val estimatedValueConsumed: String = "0.00",
     @SerializedName("waste_reduction_rate_pct") val wasteReductionRatePct: String = "0.00",
+    @SerializedName("pantry_health_score") val pantryHealthScore: Int = 100,
     @SerializedName("monthly_trends") val monthlyTrends: List<MonthlyTrendPointDto>,
-    @SerializedName("category_distribution") val categoryDistribution: List<CategoryCountPointDto>
+    @SerializedName("category_distribution") val categoryDistribution: List<CategoryCountPointDto>,
+    @SerializedName("expiry_distribution") val expiryDistribution: List<ExpiryDistributionBucketDto> = emptyList(),
+    @SerializedName("monthly_comparison") val monthlyComparison: ConsumerMonthlyComparisonDto? = null
 )
 
 data class BarcodeLookupDto(

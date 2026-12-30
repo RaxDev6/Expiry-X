@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictException, NotFoundException
+from app.core.realtime import EVENT_DEAL_DELETED, enqueue_sync_event
 from app.models.catalog import ProductCategory
 from app.models.consumer import ConsumerProduct
 from app.models.enums import (
@@ -314,6 +315,17 @@ def remove_deal(db: Session, admin: User, deal_id: str, reason: str) -> None:
             entity_id=deal.id,
             metadata_json=reason,
         )
+    )
+    enqueue_sync_event(
+        db,
+        event_type=EVENT_DEAL_DELETED,
+        entity_type="deal",
+        entity_id=deal.id,
+        scope="marketplace",
+        payload={
+            "deal_id": deal.id,
+            "status": deal.status.value,
+        },
     )
     db.commit()
 

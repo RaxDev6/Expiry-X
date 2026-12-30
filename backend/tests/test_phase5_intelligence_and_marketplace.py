@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from tests.conftest import auth_header, register_consumer, register_seller
 
@@ -6,7 +6,7 @@ from tests.conftest import auth_header, register_consumer, register_seller
 def test_expiry_intelligence_blocks_expired_and_respects_floor_price(client):
     seller = register_seller(client, email="intel_seller@expiryx.test")
     s_headers = auth_header(seller["access_token"])
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
 
     inv = client.post(
         "/api/v1/seller/inventory",
@@ -71,7 +71,7 @@ def test_expiry_intelligence_blocks_expired_and_respects_floor_price(client):
 def test_medicine_safety_buffer_blocks_unsafe_near_expiry_deal(client):
     seller = register_seller(client, email="med_seller@expiryx.test")
     s_headers = auth_header(seller["access_token"])
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
 
     inv = client.post(
         "/api/v1/seller/inventory",
@@ -112,7 +112,7 @@ def test_consumer_personalization_nearby_shops_and_recently_viewed(client):
     consumer = register_consumer(client, email="p5_consumer@expiryx.test")
     s_headers = auth_header(seller["access_token"])
     c_headers = auth_header(consumer["access_token"])
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
 
     cats = client.get("/api/v1/products/categories").json()
     food_cat_id = next(c["id"] for c in cats if c["slug"] == "food")

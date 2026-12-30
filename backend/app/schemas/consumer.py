@@ -128,9 +128,28 @@ class ConsumerProfileSelfUpdateRequest(BaseModel):
     manual_location_name: str | None = Field(default=None, max_length=120)
 
 
+class ExpiryDistributionBucket(BaseModel):
+    bucket: str
+    label: str
+    count: int
+    estimated_value: Decimal = Decimal("0.00")
+
+
+class ConsumerMonthlyComparison(BaseModel):
+    current_month: str
+    previous_month: str
+    consumed_current_month: int = 0
+    consumed_previous_month: int = 0
+    expired_current_month: int = 0
+    expired_previous_month: int = 0
+    savings_current_month: Decimal = Decimal("0.00")
+    savings_previous_month: Decimal = Decimal("0.00")
+
+
 class ConsumerAnalyticsResponse(BaseModel):
     total_tracked: int
     consumed_before_expiry: int
+    products_saved_from_expiry: int = 0
     expired_count: int
     active_expiring_soon: int = 0
     estimated_wastage: Decimal
@@ -139,10 +158,13 @@ class ConsumerAnalyticsResponse(BaseModel):
     total_discount_spend: Decimal = Decimal("0.00")
     estimated_value_consumed: Decimal = Decimal("0.00")
     waste_reduction_rate_pct: Decimal = Decimal("0.00")
+    pantry_health_score: int = 100
     date_from: date | None = None
     date_to: date | None = None
     monthly_trends: list[MonthlyTrendPoint]
     category_distribution: list[CategoryCountPoint]
+    expiry_distribution: list[ExpiryDistributionBucket] = Field(default_factory=list)
+    monthly_comparison: ConsumerMonthlyComparison | None = None
 
 
 class BarcodeLookupResponse(BaseModel):

@@ -18,6 +18,7 @@ import com.expiryx.core.SessionManager
 import com.expiryx.data.local.CachedNotification
 import com.expiryx.data.local.ExpiryXDao
 import com.expiryx.data.remote.ExpiryXApi
+import com.expiryx.notifications.NotificationDeepLink
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
@@ -51,7 +52,15 @@ class ExpirySyncWorker @AssistedInject constructor(
 
             val unread = response.items.filter { !it.isRead }
             if (unread.isNotEmpty()) {
-                postLocalNotification(unread.first().title, unread.first().body)
+                val latest = unread.first()
+                postLocalNotification(
+                    title = latest.title,
+                    body = latest.body,
+                    refType = latest.referenceType,
+                    refId = latest.referenceId,
+                    type = latest.type,
+                    notificationId = latest.id
+                )
             }
             Result.success()
         } catch (_: Exception) {
@@ -59,7 +68,14 @@ class ExpirySyncWorker @AssistedInject constructor(
         }
     }
 
-    private fun postLocalNotification(title: String, body: String) {
+    private fun postLocalNotification(
+        title: String,
+        body: String,
+        refType: String? = null,
+        refId: String? = null,
+        type: String? = null,
+        notificationId: String? = null
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 applicationContext,
@@ -68,11 +84,15 @@ class ExpirySyncWorker @AssistedInject constructor(
             if (!granted) return
         }
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(NotificationDeepLink.EXTRA_REF_TYPE, refType)
+            putExtra(NotificationDeepLink.EXTRA_REF_ID, refId)
+            putExtra(NotificationDeepLink.EXTRA_TYPE, type)
         }
+        val requestCode = (notificationId ?: title).hashCode()
         val pendingIntent = PendingIntent.getActivity(
             applicationContext,
-            0,
+            requestCode,
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -84,6 +104,6 @@ class ExpirySyncWorker @AssistedInject constructor(
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()
-        NotificationManagerCompat.from(applicationContext).notify(title.hashCode(), notification)
+        NotificationManagerCompat.from(applicationContext).notify(requestCode, notification)
     }
 }

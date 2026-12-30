@@ -159,6 +159,7 @@ dependencies {
     implementation(libs.google.id)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
+    implementation(libs.firebase.messaging)
     implementation(libs.coroutines.play.services)
 
     testImplementation(libs.junit)

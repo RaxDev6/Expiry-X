@@ -191,12 +191,38 @@ class SellerCategoryValuePoint(BaseModel):
     value: Decimal
 
 
+class SellerDealPerformanceItem(BaseModel):
+    deal_id: str
+    title: str
+    status: str
+    views_count: int = 0
+    saves_count: int = 0
+    orders_count: int = 0
+    revenue: Decimal = Decimal("0.00")
+    conversion_rate_pct: Decimal = Decimal("0.00")
+
+
+class SellerMonthlyComparison(BaseModel):
+    current_month: str
+    previous_month: str
+    sales_current_month: Decimal = Decimal("0.00")
+    sales_previous_month: Decimal = Decimal("0.00")
+    sales_change_pct: Decimal = Decimal("0.00")
+    orders_current_month: int = 0
+    orders_previous_month: int = 0
+    wastage_current_month: Decimal = Decimal("0.00")
+    wastage_previous_month: Decimal = Decimal("0.00")
+
+
 class SellerAnalyticsResponse(BaseModel):
     inventory_valuation: Decimal
     monthly_sales_total: Decimal
+    total_sales_revenue: Decimal = Decimal("0.00")
+    total_orders_count: int = 0
     products_sold: Decimal
     expired_inventory_units: Decimal
     expired_stock_value: Decimal = Decimal("0.00")
+    unsold_expired_batches_count: int = 0
     estimated_wastage: Decimal
     approaching_expiry_batches: int = 0
     approaching_expiry_units: Decimal = Decimal("0")
@@ -210,10 +236,13 @@ class SellerAnalyticsResponse(BaseModel):
     discount_conversion_rate_pct: Decimal = Decimal("0.00")
     active_deals_count: int
     total_discount_savings_offered: Decimal
+    inventory_health_score: int = 100
     date_from: date | None = None
     date_to: date | None = None
     monthly_sales: list[SellerMonthlySalePoint]
     category_inventory: list[SellerCategoryValuePoint]
+    deal_performance: list[SellerDealPerformanceItem] = Field(default_factory=list)
+    monthly_comparison: SellerMonthlyComparison | None = None
 
 
 class DealCreateRequest(BaseModel):

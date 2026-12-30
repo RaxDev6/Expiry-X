@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -48,6 +48,11 @@ class Settings(BaseSettings):
 
     scheduler_enabled: bool = True
     expiry_check_interval_minutes: int = 60
+
+    ws_heartbeat_interval_seconds: int = 25
+    ws_heartbeat_timeout_seconds: int = 75
+    ws_max_connections_per_user: int = 10
+    ws_outbox_poll_interval_seconds: float = 1.0
 
     firebase_credentials_path: str = ""
     firebase_project_id: str = ""
@@ -108,6 +113,22 @@ class Settings(BaseSettings):
         if not value or not value.strip():
             raise ValueError("DATABASE_URL cannot be empty")
         return value.strip()
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if self.is_production:
+            insecure_defaults = {
+                "",
+                "dev-only-insecure-secret-change-in-production-expiryx-2026",
+                "replace-with-a-64-char-random-secret-key",
+                "change-me-in-production",
+            }
+            secret = (self.jwt_secret_key or "").strip()
+            if secret in insecure_defaults or len(secret) < 32:
+                raise ValueError(
+                    "JWT_SECRET_KEY must be set to a strong random secret (>= 32 chars) when APP_ENV=production"
+                )
+        return self
 
 
 @lru_cache(maxsize=1)
