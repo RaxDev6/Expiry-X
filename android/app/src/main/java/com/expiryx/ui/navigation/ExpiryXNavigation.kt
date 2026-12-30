@@ -9,6 +9,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -19,6 +21,7 @@ import androidx.navigation.navArgument
 import com.expiryx.core.SessionManager
 import com.expiryx.core.SessionState
 import com.expiryx.ui.admin.AdminDashboardScreen
+import com.expiryx.ui.auth.AuthViewModel
 import com.expiryx.ui.auth.ForgotPasswordScreen
 import com.expiryx.ui.auth.LoginScreen
 import com.expiryx.ui.auth.RegisterScreen
@@ -34,6 +37,7 @@ import kotlinx.coroutines.launch
 object Routes {
     const val ONBOARDING = "onboarding"
     const val ROLE_SELECT = "role_select"
+    const val COMPLETE_ROLE_SELECT = "complete_role_select"
     const val LOGIN = "login"
     const val REGISTER = "register/{role}"
     const val FORGOT_PASSWORD = "forgot_password"
@@ -100,8 +104,14 @@ fun ExpiryXAppRoot(sessionManager: SessionManager) {
 
     val currentSession = session ?: return
 
-    val startDestination = remember(currentSession.isAuthenticated, currentSession.role, currentSession.onboardingSeen) {
+    val startDestination = remember(
+        currentSession.isAuthenticated,
+        currentSession.needsRoleSelection,
+        currentSession.role,
+        currentSession.onboardingSeen
+    ) {
         when {
+            currentSession.needsRoleSelection -> Routes.COMPLETE_ROLE_SELECT
             currentSession.isAuthenticated && currentSession.role == "consumer" -> Routes.CONSUMER_HOME
             currentSession.isAuthenticated && currentSession.role == "seller" -> Routes.SELLER_DASHBOARD
             currentSession.isAuthenticated && currentSession.role == "admin" -> Routes.ADMIN_DASHBOARD
@@ -198,16 +208,28 @@ private fun ExpiryXNavGraph(
         }
         composable(Routes.ROLE_SELECT) {
             RoleSelectionScreen(
-                onSelectConsumer = { navController.navigate("register/consumer") },
-                onSelectSeller = { navController.navigate("register/seller") },
+                onContinue = { role -> navController.navigate("register/$role") },
                 onBackToLogin = { navController.navigate(Routes.LOGIN) }
+            )
+        }
+        composable(Routes.COMPLETE_ROLE_SELECT) {
+            CompleteRoleSelectionRoute(
+                onRoleSaved = onNavigateToRoleHome
             )
         }
         composable(Routes.LOGIN) {
             LoginScreen(
                 onNavigateToRegister = { navController.navigate(Routes.ROLE_SELECT) },
                 onNavigateToForgotPassword = { navController.navigate(Routes.FORGOT_PASSWORD) },
-                onAuthenticated = onNavigateToRoleHome
+                onAuthenticated = { role, needsRoleSelection ->
+                    if (needsRoleSelection) {
+                        navController.navigate(Routes.COMPLETE_ROLE_SELECT) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    } else {
+                        onNavigateToRoleHome(role)
+                    }
+                }
             )
         }
         composable(
@@ -386,4 +408,25 @@ private fun ExpiryXNavGraph(
             AdminDashboardScreen(onLogout = onLogout)
         }
     }
+}
+
+@Composable
+private fun CompleteRoleSelectionRoute(
+    onRoleSaved: (String) -> Unit,
+    viewModel: AuthViewModel = hiltViewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(state.roleSaved, state.authenticatedRole) {
+        if (state.roleSaved && state.authenticatedRole != null) {
+            onRoleSaved(state.authenticatedRole!!)
+        }
+    }
+
+    RoleSelectionScreen(
+        onContinue = { role -> viewModel.selectRole(role) },
+        isLoading = state.isLoading,
+        errorMessage = state.error,
+        onClearError = viewModel::clearMessages
+    )
 }

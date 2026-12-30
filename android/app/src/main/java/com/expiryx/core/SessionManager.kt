@@ -23,9 +23,12 @@ data class SessionState(
     val role: String? = null,
     val displayName: String? = null,
     val emailVerified: Boolean = false,
+    val roleSelected: Boolean = true,
+    val setupComplete: Boolean = true,
     val onboardingSeen: Boolean = false
 ) {
     val isAuthenticated: Boolean get() = !accessToken.isNullOrBlank() && !role.isNullOrBlank()
+    val needsRoleSelection: Boolean get() = !accessToken.isNullOrBlank() && (!roleSelected || !setupComplete)
 }
 
 @Singleton
@@ -40,6 +43,8 @@ class SessionManager @Inject constructor(
         val ROLE = stringPreferencesKey("role")
         val DISPLAY_NAME = stringPreferencesKey("display_name")
         val EMAIL_VERIFIED = booleanPreferencesKey("email_verified")
+        val ROLE_SELECTED = booleanPreferencesKey("role_selected")
+        val SETUP_COMPLETE = booleanPreferencesKey("setup_complete")
         val ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
@@ -53,6 +58,8 @@ class SessionManager @Inject constructor(
             role = prefs[Keys.ROLE],
             displayName = prefs[Keys.DISPLAY_NAME],
             emailVerified = prefs[Keys.EMAIL_VERIFIED] ?: false,
+            roleSelected = prefs[Keys.ROLE_SELECTED] ?: true,
+            setupComplete = prefs[Keys.SETUP_COMPLETE] ?: true,
             onboardingSeen = prefs[Keys.ONBOARDING_SEEN] ?: false
         )
     }
@@ -76,7 +83,9 @@ class SessionManager @Inject constructor(
         email: String,
         role: String,
         displayName: String,
-        emailVerified: Boolean
+        emailVerified: Boolean,
+        roleSelected: Boolean = true,
+        setupComplete: Boolean = true
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.ACCESS_TOKEN] = accessToken
@@ -86,6 +95,8 @@ class SessionManager @Inject constructor(
             prefs[Keys.ROLE] = role
             prefs[Keys.DISPLAY_NAME] = displayName
             prefs[Keys.EMAIL_VERIFIED] = emailVerified
+            prefs[Keys.ROLE_SELECTED] = roleSelected
+            prefs[Keys.SETUP_COMPLETE] = setupComplete
         }
     }
 
@@ -123,6 +134,8 @@ class SessionManager @Inject constructor(
             prefs.remove(Keys.ROLE)
             prefs.remove(Keys.DISPLAY_NAME)
             prefs.remove(Keys.EMAIL_VERIFIED)
+            prefs.remove(Keys.ROLE_SELECTED)
+            prefs.remove(Keys.SETUP_COMPLETE)
         }
     }
 }

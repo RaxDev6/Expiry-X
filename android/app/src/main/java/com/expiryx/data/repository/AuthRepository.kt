@@ -26,9 +26,53 @@ class AuthRepository @Inject constructor(
                     email = data.user.email,
                     role = data.user.role,
                     displayName = data.user.displayName,
-                    emailVerified = data.user.emailVerified
+                    emailVerified = data.user.emailVerified,
+                    roleSelected = data.user.roleSelected,
+                    setupComplete = data.user.isSetupComplete && !data.needsRoleSelection
                 )
                 NetworkResult.Success(data.user)
+            }
+            is NetworkResult.Error -> res
+        }
+    }
+
+    suspend fun googleSignIn(idToken: String): NetworkResult<AuthTokenResponse> {
+        return when (val res = safeApiCall { api.googleSignIn(GoogleAuthRequest(idToken = idToken)) }) {
+            is NetworkResult.Success -> {
+                val data = res.data
+                sessionManager.saveSession(
+                    accessToken = data.accessToken,
+                    refreshToken = data.refreshToken,
+                    userId = data.user.id,
+                    email = data.user.email,
+                    role = data.user.role,
+                    displayName = data.user.displayName,
+                    emailVerified = data.user.emailVerified,
+                    roleSelected = data.user.roleSelected,
+                    setupComplete = data.user.isSetupComplete && !data.needsRoleSelection
+                )
+                res
+            }
+            is NetworkResult.Error -> res
+        }
+    }
+
+    suspend fun selectRole(role: String): NetworkResult<AuthTokenResponse> {
+        return when (val res = safeApiCall { api.selectRole(SelectRoleRequest(role = role)) }) {
+            is NetworkResult.Success -> {
+                val data = res.data
+                sessionManager.saveSession(
+                    accessToken = data.accessToken,
+                    refreshToken = data.refreshToken,
+                    userId = data.user.id,
+                    email = data.user.email,
+                    role = data.user.role,
+                    displayName = data.user.displayName,
+                    emailVerified = data.user.emailVerified,
+                    roleSelected = data.user.roleSelected,
+                    setupComplete = data.user.isSetupComplete && !data.needsRoleSelection
+                )
+                res
             }
             is NetworkResult.Error -> res
         }
@@ -45,7 +89,9 @@ class AuthRepository @Inject constructor(
                     email = data.user.email,
                     role = data.user.role,
                     displayName = data.user.displayName,
-                    emailVerified = data.user.emailVerified
+                    emailVerified = data.user.emailVerified,
+                    roleSelected = data.user.roleSelected,
+                    setupComplete = data.user.isSetupComplete && !data.needsRoleSelection
                 )
                 res
             }

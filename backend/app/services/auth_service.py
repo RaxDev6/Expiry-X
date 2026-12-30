@@ -1,9 +1,11 @@
 """Authentication, registration, refresh-token rotation, OTP verification, and profile service."""
 from datetime import timedelta
 import logging
+import secrets
 import smtplib
 from email.message import EmailMessage
 
+import httpx
 import jwt
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -37,10 +39,12 @@ from app.models.user import (
 )
 from app.schemas.auth import (
     AuthTokenResponse,
+    GoogleAuthRequest,
     LoginRequest,
     ProfileUpdateRequest,
     RegisterRequest,
     ResetPasswordRequest,
+    SelectRoleRequest,
     UserResponse,
     VerifyEmailRequest,
 )
@@ -203,6 +207,56 @@ def register_user(db: Session, payload: RegisterRequest) -> AuthTokenResponse:
     )
 
 
+def _is_setup_complete(user: User) -> bool:
+    if user.role == UserRole.ADMIN:
+        return True
+    if not user.role_selected:
+        return False
+    if user.role == UserRole.CONSUMER:
+        return user.consumer_profile is not None
+    if user.role == UserRole.SELLER:
+        return user.seller_profile is not None
+    return False
+
+
+def _verify_google_id_token(id_token: str) -> dict[str, str | None]:
+    try:
+        resp = httpx.get(
+            "https://oauth2.googleapis.com/tokeninfo",
+            params={"id_token": id_token},
+            timeout=10.0,
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("Google token verification request failed: %s", exc)
+        raise UnauthorizedException("Unable to verify Google token right now", code="GOOGLE_VERIFY_FAILED") from exc
+
+    if resp.status_code != 200:
+        raise UnauthorizedException("Invalid or expired Google ID token", code="INVALID_GOOGLE_TOKEN")
+
+    claims = resp.json()
+    email = (claims.get("email") or "").strip().lower()
+    sub = (claims.get("sub") or "").strip()
+    email_verified = str(claims.get("email_verified", "")).lower() in ("true", "1")
+
+    if not sub or not email:
+        raise UnauthorizedException("Google token missing required identity claims", code="INVALID_GOOGLE_TOKEN")
+    if not email_verified:
+        raise UnauthorizedException("Google account email is not verified", code="GOOGLE_EMAIL_UNVERIFIED")
+
+    allowed_audiences = [
+        aud.strip() for aud in settings.google_client_id.split(",") if aud.strip()
+    ]
+    if allowed_audiences and claims.get("aud") not in allowed_audiences:
+        raise UnauthorizedException("Google token audience mismatch", code="GOOGLE_AUDIENCE_MISMATCH")
+
+    return {
+        "sub": sub,
+        "email": email,
+        "name": (claims.get("name") or "").strip() or None,
+        "picture": (claims.get("picture") or "").strip() or None,
+    }
+
+
 def login_user(db: Session, payload: LoginRequest) -> AuthTokenResponse:
     email = payload.email.strip().lower()
     user = db.scalar(select(User).where(User.email == email))
@@ -218,11 +272,144 @@ def login_user(db: Session, payload: LoginRequest) -> AuthTokenResponse:
     db.commit()
     db.refresh(user)
 
+    user_response = UserResponse.model_validate(user)
     return AuthTokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=settings.access_token_expire_minutes * 60,
-        user=UserResponse.model_validate(user),
+        user=user_response,
+        needs_role_selection=not user_response.is_setup_complete,
+    )
+
+
+def google_sign_in(db: Session, payload: GoogleAuthRequest) -> AuthTokenResponse:
+    claims = _verify_google_id_token(payload.id_token)
+    google_sub = claims["sub"]
+    email = claims["email"]
+    name = claims["name"]
+    picture = claims["picture"]
+
+    user = db.scalar(select(User).where(User.google_sub == google_sub))
+    if user is None:
+        user = db.scalar(select(User).where(User.email == email))
+
+    if user is not None:
+        if user.status == AccountStatus.SUSPENDED:
+            raise ForbiddenException("Your account has been suspended", code="ACCOUNT_SUSPENDED")
+        if user.status == AccountStatus.DEACTIVATED:
+            raise ForbiddenException("Your account has been deactivated", code="ACCOUNT_DEACTIVATED")
+
+        if not user.google_sub:
+            user.google_sub = google_sub
+        if not user.email_verified:
+            user.email_verified = True
+        if not user.display_name and name:
+            user.display_name = name[:120]
+        if not user.avatar_url and picture:
+            user.avatar_url = picture[:512]
+        user.last_login_at = utc_now()
+        if payload.timezone and user.timezone == "UTC":
+            user.timezone = payload.timezone
+    else:
+        user = User(
+            email=email,
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            role=UserRole.CONSUMER,
+            status=AccountStatus.ACTIVE,
+            email_verified=True,
+            auth_provider="google",
+            google_sub=google_sub,
+            display_name=name[:120] if name else None,
+            avatar_url=picture[:512] if picture else None,
+            role_selected=False,
+            timezone=payload.timezone or "UTC",
+            last_login_at=utc_now(),
+        )
+        db.add(user)
+        db.flush()
+        db.add(
+            ActivityLog(
+                actor_user_id=user.id,
+                action="user_google_registered",
+                entity_type="user",
+                entity_id=user.id,
+            )
+        )
+
+    access_token, refresh_token = _issue_tokens(db, user)
+    db.commit()
+    db.refresh(user)
+
+    user_response = UserResponse.model_validate(user)
+    return AuthTokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.access_token_expire_minutes * 60,
+        user=user_response,
+        needs_role_selection=not user_response.is_setup_complete,
+    )
+
+
+def select_role(db: Session, user: User, payload: SelectRoleRequest) -> AuthTokenResponse:
+    if payload.role == UserRole.ADMIN:
+        raise ForbiddenException("Administrator role cannot be self-selected")
+
+    already_complete = _is_setup_complete(user)
+    if already_complete and user.role != payload.role:
+        raise ConflictException("Role has already been selected for this account")
+
+    user.role = payload.role
+    user.role_selected = True
+    fallback_name = (user.display_name or user.email.split("@")[0]).strip() or "ExpiryX User"
+
+    if payload.role == UserRole.CONSUMER and user.consumer_profile is None:
+        db.add(
+            ConsumerProfile(
+                user_id=user.id,
+                full_name=fallback_name[:120],
+                avatar_url=user.avatar_url,
+                default_currency=settings.default_currency,
+            )
+        )
+    elif payload.role == UserRole.SELLER and user.seller_profile is None:
+        seller_profile = SellerProfile(
+            user_id=user.id,
+            business_name=fallback_name[:150],
+            owner_name=fallback_name[:120],
+            business_category="Grocery",
+            business_address="Pending setup",
+            logo_url=user.avatar_url,
+            verification_status=VerificationStatus.PENDING,
+            default_currency=settings.default_currency,
+        )
+        db.add(seller_profile)
+        db.flush()
+        db.add(
+            SellerVerification(
+                seller_profile_id=seller_profile.id,
+                status=VerificationStatus.PENDING,
+            )
+        )
+
+    db.add(
+        ActivityLog(
+            actor_user_id=user.id,
+            action="user_role_selected",
+            entity_type="user",
+            entity_id=user.id,
+        )
+    )
+    access_token, refresh_token = _issue_tokens(db, user)
+    db.commit()
+    db.refresh(user)
+
+    user_response = UserResponse.model_validate(user)
+    return AuthTokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.access_token_expire_minutes * 60,
+        user=user_response,
+        needs_role_selection=not user_response.is_setup_complete,
     )
 
 
@@ -280,11 +467,13 @@ def refresh_user_tokens(db: Session, raw_refresh_token: str) -> AuthTokenRespons
     db.commit()
     db.refresh(user)
 
+    user_response = UserResponse.model_validate(user)
     return AuthTokenResponse(
         access_token=access_token,
         refresh_token=new_refresh,
         expires_in=settings.access_token_expire_minutes * 60,
-        user=UserResponse.model_validate(user),
+        user=user_response,
+        needs_role_selection=not user_response.is_setup_complete,
     )
 
 

@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     expiry_check_interval_minutes: int = 60
 
     fcm_credentials_path: str = ""
+    google_client_id: str = ""
 
     smtp_host: str = ""
     smtp_port: int = 587

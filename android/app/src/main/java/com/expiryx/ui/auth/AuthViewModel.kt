@@ -20,6 +20,8 @@ data class AuthUiState(
     val devOtpHint: String? = null,
     val pendingVerificationEmail: String? = null,
     val authenticatedRole: String? = null,
+    val needsRoleSelection: Boolean = false,
+    val roleSaved: Boolean = false,
     val resetCompleted: Boolean = false,
     val verificationCompleted: Boolean = false
 )
@@ -48,8 +50,45 @@ class AuthViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = AuthUiState(isLoading = true)
             when (val res = authRepository.login(email, password)) {
-                is NetworkResult.Success -> _uiState.value = AuthUiState(authenticatedRole = res.data.role)
+                is NetworkResult.Success -> _uiState.value = AuthUiState(
+                    authenticatedRole = res.data.role,
+                    needsRoleSelection = !res.data.roleSelected || !res.data.isSetupComplete
+                )
                 is NetworkResult.Error -> _uiState.value = AuthUiState(error = res.message)
+            }
+        }
+    }
+
+    fun googleSignIn(idToken: String) {
+        if (idToken.isBlank()) {
+            _uiState.value = _uiState.value.copy(error = "Google Sign-In did not return a valid token")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(isLoading = true)
+            when (val res = authRepository.googleSignIn(idToken)) {
+                is NetworkResult.Success -> _uiState.value = AuthUiState(
+                    authenticatedRole = res.data.user.role,
+                    needsRoleSelection = res.data.needsRoleSelection || !res.data.user.isSetupComplete
+                )
+                is NetworkResult.Error -> _uiState.value = AuthUiState(error = res.message)
+            }
+        }
+    }
+
+    fun selectRole(role: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = authRepository.selectRole(role)) {
+                is NetworkResult.Success -> _uiState.value = AuthUiState(
+                    authenticatedRole = res.data.user.role,
+                    needsRoleSelection = false,
+                    roleSaved = true
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
             }
         }
     }
