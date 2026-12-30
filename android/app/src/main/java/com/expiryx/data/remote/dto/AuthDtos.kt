@@ -91,7 +91,6 @@ data class AdminProfileDto(
 data class UserDto(
     val id: String,
     @SerializedName("firebase_uid") val firebaseUid: String? = null,
-    @SerializedName("auth_provider") val authProvider: String = "password",
     val email: String,
     val phone: String? = null,
     val role: String,

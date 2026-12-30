@@ -23,6 +23,8 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+local.properties
+.gradle/
 android/.idea/
 android/*.iml
 android/app/*.iml
@@ -31,6 +33,7 @@ android/.cxx/
 android/*.jks
 android/*.keystore
 android/keystore.properties
+keystore.properties
 android/app/google-services.json
 *.apk
 *.aab

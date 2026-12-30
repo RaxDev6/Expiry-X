@@ -12,12 +12,22 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
-val keystorePropsFile = rootProject.file("keystore.properties")
+val userKeyPropsFile = File(System.getProperty("user.home"), ".android/expiry-x-key.properties")
+val repoKeyPropsFile = rootProject.file("keystore.properties")
+val keystorePropsFile = when {
+    userKeyPropsFile.exists() -> userKeyPropsFile
+    else -> repoKeyPropsFile
+}
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
         load(keystorePropsFile.inputStream())
     }
 }
+val hasReleaseSigning = keystorePropsFile.exists() &&
+    !keystoreProps.getProperty("storeFile").isNullOrBlank() &&
+    !keystoreProps.getProperty("storePassword").isNullOrBlank() &&
+    !keystoreProps.getProperty("keyAlias").isNullOrBlank() &&
+    !keystoreProps.getProperty("keyPassword").isNullOrBlank()
 
 val devBaseUrl = (project.findProperty("EXPIRYX_DEV_BASE_URL") as String?)
     ?: "http://10.0.2.2:8000/api/v1/"
@@ -51,7 +61,7 @@ android {
     }
 
     signingConfigs {
-        if (keystorePropsFile.exists()) {
+        if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(keystoreProps.getProperty("storeFile"))
                 storePassword = keystoreProps.getProperty("storePassword")
@@ -75,7 +85,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (keystorePropsFile.exists()) {
+            if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }

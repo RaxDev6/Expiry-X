@@ -122,6 +122,7 @@ fun RoleSelectionScreen(
             .safeDrawingPadding()
     ) {
         val isWide = maxWidth >= 600.dp
+        val viewportHeight = maxHeight
 
         Box(
             modifier = Modifier
@@ -134,7 +135,7 @@ fun RoleSelectionScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 640.dp)
-                    .then(if (!isWide) Modifier.heightIn(min = maxHeight - Spacing.xl * 2) else Modifier),
+                    .then(if (!isWide) Modifier.heightIn(min = viewportHeight - Spacing.xl * 2) else Modifier),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
