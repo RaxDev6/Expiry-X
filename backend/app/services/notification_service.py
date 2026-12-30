@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.realtime import (
     EVENT_DEAL_UPDATED,
@@ -255,7 +255,9 @@ def run_expiry_notification_scan(db: Session) -> dict[str, int]:
 
     # 2. Seller batches with remaining quantity
     batches = db.scalars(
-        select(InventoryBatch).where(
+        select(InventoryBatch)
+        .options(selectinload(InventoryBatch.inventory))
+        .where(
             InventoryBatch.quantity > 0,
             InventoryBatch.stock_status != StockStatus.REMOVED,
         )
@@ -328,7 +330,9 @@ def run_expiry_notification_scan(db: Session) -> dict[str, int]:
                     created_seller += 1
 
     # 3. Auto-deactivate invalid/expired/sold-out deals (timezone-aware per seller)
-    active_deals = db.scalars(select(Deal).where(Deal.status == DealStatus.ACTIVE)).all()
+    active_deals = db.scalars(
+        select(Deal).options(selectinload(Deal.batch)).where(Deal.status == DealStatus.ACTIVE)
+    ).all()
     for deal in active_deals:
         seller_uid = deal.seller_user_id
         if seller_uid not in user_cache:
