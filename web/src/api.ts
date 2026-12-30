@@ -361,6 +361,7 @@ export const api = {
     role: "consumer" | "seller";
     email: string;
     password: string;
+    confirm_password: string;
     full_name?: string;
     phone?: string;
     business_name?: string;
@@ -371,13 +372,14 @@ export const api = {
     apiFetch<{
       access_token: string;
       refresh_token: string;
+      dev_verification_otp?: string | null;
       dev_otp?: string | null;
       user: { id: string; email: string; role: string; display_name?: string };
     }>("/auth/register", { method: "POST", body: JSON.stringify(payload) }),
   verifyEmail: (email: string, otp: string) =>
     apiFetch<{ id: string; email: string; email_verified: boolean }>("/auth/verify-email", {
       method: "POST",
-      body: JSON.stringify({ email, otp }),
+      body: JSON.stringify({ email, otp_code: otp }),
     }),
   forgotPassword: (email: string) =>
     apiFetch<{ message: string; dev_otp?: string | null }>("/auth/forgot-password", {
@@ -387,9 +389,9 @@ export const api = {
   resetPassword: (email: string, otp: string, new_password: string) =>
     apiFetch<{ message: string }>("/auth/reset-password", {
       method: "POST",
-      body: JSON.stringify({ email, otp, new_password }),
+      body: JSON.stringify({ email, otp_code: otp, new_password }),
     }),
-  recognizeImageOcr: async (file: File): Promise<RecognitionResult> => {
+  recognizeImageOcr: async (file: File, retry = true): Promise<RecognitionResult> => {
     const token = getStoredToken();
     const form = new FormData();
     form.append("file", file);
@@ -398,6 +400,10 @@ export const api = {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       body: form,
     });
+    if (res.status === 401 && retry) {
+      const refreshed = await tryRefreshToken();
+      if (refreshed) return api.recognizeImageOcr(file, false);
+    }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body?.error?.message || body?.detail || `OCR failed (${res.status})`);
@@ -465,7 +471,7 @@ export const api = {
       body: JSON.stringify({ action, quantity }),
     }),
   getSellerExpiryBuckets: () => apiFetch<SellerExpiryBuckets>("/seller/expiry"),
-  importInventoryCsv: async (file: File): Promise<BulkInventoryResponse> => {
+  importInventoryCsv: async (file: File, retry = true): Promise<BulkInventoryResponse> => {
     const token = getStoredToken();
     const form = new FormData();
     form.append("file", file);
@@ -474,6 +480,10 @@ export const api = {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       body: form,
     });
+    if (res.status === 401 && retry) {
+      const refreshed = await tryRefreshToken();
+      if (refreshed) return api.importInventoryCsv(file, false);
+    }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body?.error?.message || body?.detail || `CSV import failed (${res.status})`);
@@ -481,6 +491,29 @@ export const api = {
     return (await res.json()) as BulkInventoryResponse;
   },
   getCsvTemplateUrl: () => `${BASE_URL}/seller/inventory/csv-template`,
+  downloadCsvTemplate: async (retry = true): Promise<void> => {
+    const token = getStoredToken();
+    const res = await fetch(`${BASE_URL}/seller/inventory/csv-template`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (res.status === 401 && retry) {
+      const refreshed = await tryRefreshToken();
+      if (refreshed) return api.downloadCsvTemplate(false);
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body?.error?.message || body?.detail || `Template download failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "expiryx_inventory_template.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
   getSellerActivity: () =>
     apiFetch<PaginatedResponse<InventoryActivityItem>>("/seller/activity?page_size=50"),
   getSellerProfile: () => apiFetch<SellerProfileSelf>("/seller/profile"),

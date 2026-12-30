@@ -231,6 +231,8 @@ export default function App() {
   const [authTab, setAuthTab] = useState<"login" | "register" | "verify" | "forgot">("login");
   const [regRole, setRegRole] = useState<"consumer" | "seller">("consumer");
   const [regName, setRegName] = useState("");
+  const [regPhone, setRegPhone] = useState("");
+  const [regConfirmPass, setRegConfirmPass] = useState("");
   const [regBizName, setRegBizName] = useState("");
   const [regBizAddr, setRegBizAddr] = useState("");
   const [authOtp, setAuthOtp] = useState("");
@@ -1160,12 +1162,18 @@ export default function App() {
               className="stack-sm"
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (authPass !== regConfirmPass) {
+                  flash("Passwords do not match.", true);
+                  return;
+                }
                 try {
                   const res = await api.register({
                     role: regRole,
                     email: authEmail,
                     password: authPass,
+                    confirm_password: regConfirmPass,
                     full_name: regRole === "consumer" ? regName : undefined,
+                    phone: regRole === "seller" ? regPhone : regPhone || undefined,
                     business_name: regRole === "seller" ? regBizName : undefined,
                     owner_name: regRole === "seller" ? regName : undefined,
                     business_category: regRole === "seller" ? "Grocery" : undefined,
@@ -1174,10 +1182,16 @@ export default function App() {
                   saveSession(res.access_token, res.refresh_token, res.user.role, res.user.email);
                   setRole(res.user.role);
                   setEmail(res.user.email);
-                  setDevOtpHint(res.dev_otp || null);
-                  setShowAuth(false);
-                  setView(defaultViewForRole(res.user.role));
-                  flash(`Welcome to ExpiryX, ${res.user.email}!`);
+                  const otpHint = res.dev_verification_otp || res.dev_otp || null;
+                  setDevOtpHint(otpHint);
+                  if (otpHint) {
+                    setAuthTab("verify");
+                    flash("Account created! Enter the verification OTP.");
+                  } else {
+                    setShowAuth(false);
+                    setView(defaultViewForRole(res.user.role));
+                    flash(`Welcome to ExpiryX, ${res.user.email}!`);
+                  }
                 } catch (err) {
                   flash((err as Error).message, true);
                 }
@@ -1205,6 +1219,14 @@ export default function App() {
               />
               {regRole === "seller" && (
                 <>
+                  <input
+                    className="ex-input"
+                    required
+                    minLength={5}
+                    placeholder="Phone number"
+                    value={regPhone}
+                    onChange={(e) => setRegPhone(e.target.value)}
+                  />
                   <input
                     className="ex-input"
                     required
@@ -1237,6 +1259,15 @@ export default function App() {
                 placeholder="Password (min 8 chars)"
                 value={authPass}
                 onChange={(e) => setAuthPass(e.target.value)}
+              />
+              <input
+                className="ex-input"
+                type="password"
+                required
+                minLength={8}
+                placeholder="Confirm password"
+                value={regConfirmPass}
+                onChange={(e) => setRegConfirmPass(e.target.value)}
               />
               <button type="submit" className="btn-primary btn-lg btn-full">
                 Create {regRole} account
@@ -2622,7 +2653,7 @@ export default function App() {
                         <div className="stack-xs flex-1">
                           <div className="row row-wrap" style={{ gap: 8 }}>
                             <strong className="type-title-small">{n.title}</strong>
-                            <span className="status-badge neutral">
+                            <span className="status-pill status-neutral">
                               {n.type.replace(/_/g, " ")}
                             </span>
                           </div>

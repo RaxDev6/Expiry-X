@@ -233,10 +233,16 @@ def _verify_google_id_token(id_token: str) -> dict[str, str | None]:
     try:
         fb_claims = verify_firebase_id_token(id_token)
         if fb_claims is not None:
+            fb_email = (fb_claims.get("email") or "").strip().lower()
+            fb_verified = bool(fb_claims.get("email_verified", False))
+            if not fb_email:
+                raise UnauthorizedException("Google account must provide an email address", code="EMAIL_REQUIRED")
+            if not fb_verified:
+                raise UnauthorizedException("Google account email is not verified", code="GOOGLE_EMAIL_UNVERIFIED")
             return {
                 "firebase_uid": fb_claims["uid"],
                 "sub": fb_claims["uid"],
-                "email": (fb_claims.get("email") or "").strip().lower(),
+                "email": fb_email,
                 "name": (fb_claims.get("name") or "").strip() or None,
                 "picture": (fb_claims.get("picture") or "").strip() or None,
             }
@@ -342,6 +348,11 @@ def google_sign_in(db: Session, payload: GoogleAuthRequest) -> AuthTokenResponse
         if user.status == AccountStatus.DEACTIVATED:
             raise ForbiddenException("Your account has been deactivated", code="ACCOUNT_DEACTIVATED")
 
+        if firebase_uid and user.firebase_uid and user.firebase_uid != firebase_uid:
+            raise ConflictException(
+                "This email is already linked to a different Google account",
+                code="FIREBASE_UID_MISMATCH",
+            )
         if firebase_uid and not user.firebase_uid:
             user.firebase_uid = firebase_uid
         if not user.google_sub:
@@ -503,7 +514,7 @@ def authenticate_with_firebase(db: Session, payload: FirebaseAuthRequest) -> Aut
             user = existing_by_email
             user.firebase_uid = firebase_uid
             user.email_verified = True
-            if user.auth_provider == "password":
+            if user.auth_provider in ("password", "email"):
                 user.auth_provider = sign_in_provider
             if not user.display_name and display_name:
                 user.display_name = display_name

@@ -184,9 +184,13 @@ export function SellerBulkImportView({ onFlash }: { onFlash: (msg: string, error
             <IconUpload size={16} />
             {loading ? "Uploading CSV..." : "Select CSV file"}
           </button>
-          <a className="btn-secondary" href={api.getCsvTemplateUrl()} target="_blank" rel="noreferrer">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => api.downloadCsvTemplate().catch((err) => onFlash((err as Error).message, true))}
+          >
             Download template
-          </a>
+          </button>
         </div>
       </div>
 

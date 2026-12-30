@@ -25,7 +25,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.expiryx.core.DateUtils
 import com.expiryx.core.NetworkResult
-import com.expiryx.data.remote.ConsumerSyncManager
+import com.expiryx.core.RealtimeSyncClient
+import com.expiryx.core.SyncEventTypes
 import com.expiryx.data.remote.dto.CalendarDayEntryDto
 import com.expiryx.data.repository.ConsumerRepository
 import com.expiryx.ui.components.*
@@ -52,18 +53,17 @@ data class ExpiryCalendarUiState(
 @HiltViewModel
 class ExpiryCalendarViewModel @Inject constructor(
     private val consumerRepository: ConsumerRepository,
-    private val syncManager: ConsumerSyncManager
+    private val realtimeSyncClient: RealtimeSyncClient
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ExpiryCalendarUiState())
     val uiState: StateFlow<ExpiryCalendarUiState> = _uiState.asStateFlow()
 
     init {
-        syncManager.connectIfNeeded()
         loadMonth(_uiState.value.yearMonth)
         viewModelScope.launch {
-            syncManager.events.collect { event ->
-                if (event == "products_changed") {
+            realtimeSyncClient.events.collect { event ->
+                if (event.eventType == SyncEventTypes.PRODUCT_EXPIRY_UPDATED) {
                     loadMonth(_uiState.value.yearMonth)
                 }
             }
@@ -73,9 +73,25 @@ class ExpiryCalendarViewModel @Inject constructor(
     fun loadMonth(yearMonth: YearMonth) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, yearMonth = yearMonth)
-            when (val res = consumerRepository.getCalendar(yearMonth.year, yearMonth.monthValue)) {
+            when (val res = consumerRepository.getProducts()) {
                 is NetworkResult.Success -> {
-                    val map = res.data.days.associateBy { LocalDate.parse(it.date) }
+                    val map = res.data
+                        .mapNotNull { product ->
+                            runCatching { LocalDate.parse(product.expiryDate) to product }.getOrNull()
+                        }
+                        .filter { (date, _) -> YearMonth.from(date) == yearMonth }
+                        .groupBy({ it.first }, { it.second })
+                        .mapValues { (date, products) ->
+                            CalendarDayEntryDto(
+                                date = date.toString(),
+                                total = products.size,
+                                expiredCount = products.count { it.expiryStatus == "expired" },
+                                expiringTodayCount = products.count { it.expiryStatus == "expiring_today" },
+                                expiringSoonCount = products.count { it.expiryStatus == "expiring_soon" },
+                                freshCount = products.count { it.expiryStatus == "fresh" },
+                                products = products.sortedBy { it.name.lowercase() }
+                            )
+                        }
                     val currentSelected = _uiState.value.selectedDate
                     val nextSelected = if (YearMonth.from(currentSelected) == yearMonth) {
                         currentSelected

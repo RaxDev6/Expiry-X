@@ -183,8 +183,6 @@ class AdminProfileResponse(ORMModel):
 
 class UserResponse(ORMModel):
     id: str
-    firebase_uid: str | None = None
-    auth_provider: str = "password"
     email: str
     phone: str | None = None
     role: UserRole

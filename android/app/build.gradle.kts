@@ -27,7 +27,7 @@ val hasReleaseSigning = keystorePropsFile.exists() &&
 val devBaseUrl = (project.findProperty("EXPIRYX_DEV_BASE_URL") as String?)
     ?: "http://10.0.2.2:8000/api/v1/"
 val prodBaseUrl = (project.findProperty("EXPIRYX_PROD_BASE_URL") as String?)
-    ?: "https://api.expiryx.app/api/v1/"
+    ?: "https://expiryx-api.onrender.com/api/v1/"
 val googleWebClientId = (project.findProperty("EXPIRYX_GOOGLE_WEB_CLIENT_ID") as String?)
     ?.takeIf { it.isNotBlank() }
     ?: (project.findProperty("FIREBASE_WEB_CLIENT_ID") as String?)
