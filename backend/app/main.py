@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 import time
 import uuid
@@ -8,13 +9,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.exceptions import AppException
 from app.core.logging import configure_logging
-from app.core.realtime import start_outbox_dispatcher, stop_outbox_dispatcher
+from app.core.monitoring import metrics
+from app.core.websocket import realtime_hub
 from app.db.seed import seed_defaults
 import app.models  # noqa: F401
 from app.workers.scheduler import start_scheduler, stop_scheduler
@@ -25,6 +28,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     configure_logging(debug=settings.debug)
+    realtime_hub.bind_loop(asyncio.get_running_loop())
     logger.info("Starting %s (%s)", settings.app_name, settings.app_env)
     # Create tables automatically in development; production uses Alembic migrations
     if not settings.is_production:
@@ -63,7 +67,7 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["*"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Accept"],
     )
 
     @app.middleware("http")
@@ -72,11 +76,22 @@ def create_app() -> FastAPI:
         start = time.perf_counter()
         response = await call_next(request)
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        metrics.record_request(request.url.path, request.method, response.status_code, duration_ms)
+
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        logger.info(
+        response.headers["Permissions-Policy"] = "geolocation=(self), camera=(self), microphone=()"
+        if settings.is_production:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        if request.url.path.startswith("/uploads/documents/"):
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["Content-Disposition"] = "attachment"
+
+        log_level = logging.WARNING if duration_ms >= 500 else logging.INFO
+        logger.log(
+            log_level,
             "http_request",
             extra={
                 "request_id": request_id,
@@ -132,7 +147,19 @@ def create_app() -> FastAPI:
 
     @app.get("/health", tags=["System"])
     def health_check() -> dict:
-        return {"status": "ok", "service": settings.app_name, "environment": settings.app_env}
+        db_ok = False
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            db_ok = True
+        except Exception as exc:
+            logger.error("Database health check failed: %s", exc)
+        return {
+            "status": "ok" if db_ok else "degraded",
+            "database": "connected" if db_ok else "unreachable",
+            "service": settings.app_name,
+            "environment": settings.app_env,
+        }
 
     return app
 

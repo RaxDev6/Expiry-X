@@ -19,7 +19,11 @@ data class NotificationPreferenceDto(
     @SerializedName("push_enabled") val pushEnabled: Boolean,
     @SerializedName("reminder_days") val reminderDays: List<Int>,
     @SerializedName("daily_digest_enabled") val dailyDigestEnabled: Boolean,
-    @SerializedName("deal_updates_enabled") val dealUpdatesEnabled: Boolean
+    @SerializedName("deal_updates_enabled") val dealUpdatesEnabled: Boolean,
+    @SerializedName("nearby_deals_enabled") val nearbyDealsEnabled: Boolean = true,
+    @SerializedName("saved_offer_alerts_enabled") val savedOfferAlertsEnabled: Boolean = true,
+    @SerializedName("inventory_warnings_enabled") val inventoryWarningsEnabled: Boolean = true,
+    @SerializedName("deal_radius_km") val dealRadiusKm: Double = 10.0
 )
 
 data class AdminPlatformStatsDto(

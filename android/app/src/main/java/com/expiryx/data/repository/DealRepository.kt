@@ -20,12 +20,22 @@ class DealRepository @Inject constructor(
     suspend fun discoverDeals(
         search: String? = null,
         categoryId: String? = null,
+        sellerUserId: String? = null,
+        maxDistanceKm: Double? = null,
         sortBy: String = "discount",
         lat: Double? = null,
         lon: Double? = null
     ): NetworkResult<List<DealDto>> {
         return when (val res = safeApiCall {
-            api.discoverDeals(search = search, categoryId = categoryId, sortBy = sortBy, lat = lat, lon = lon)
+            api.discoverDeals(
+                search = search,
+                categoryId = categoryId,
+                sellerUserId = sellerUserId,
+                maxDistanceKm = maxDistanceKm,
+                sortBy = sortBy,
+                lat = lat,
+                lon = lon
+            )
         }) {
             is NetworkResult.Success -> {
                 if (search.isNullOrBlank() && categoryId == null) {
@@ -72,4 +82,41 @@ class DealRepository @Inject constructor(
 
     suspend fun reportDeal(dealId: String, reason: String, details: String?): NetworkResult<MessageResponse> =
         safeApiCall { api.reportDeal(ReportDealRequest(dealId, reason, details)) }
+
+    suspend fun getCategories(): NetworkResult<List<CategoryDto>> =
+        safeApiCall { api.getCategories() }
+
+    suspend fun getNearbyShops(
+        lat: Double? = null,
+        lon: Double? = null,
+        radiusKm: Double? = null,
+        search: String? = null
+    ): NetworkResult<List<NearbyShopDto>> =
+        safeApiCall { api.getNearbyShops(lat, lon, radiusKm, search) }
+
+    suspend fun getShopDeals(
+        sellerUserId: String,
+        lat: Double? = null,
+        lon: Double? = null
+    ): NetworkResult<List<DealDto>> =
+        when (val res = safeApiCall { api.getShopDeals(sellerUserId, lat, lon) }) {
+            is NetworkResult.Success -> NetworkResult.Success(res.data.items)
+            is NetworkResult.Error -> res
+        }
+
+    suspend fun getRecommendations(
+        lat: Double? = null,
+        lon: Double? = null,
+        radiusKm: Double? = null
+    ): NetworkResult<PersonalizedDealsDto> =
+        safeApiCall { api.getConsumerRecommendations(lat, lon, radiusKm) }
+
+    suspend fun getConsumerPreferences(): NetworkResult<ConsumerPreferenceDto> =
+        safeApiCall { api.getConsumerPreferences() }
+
+    suspend fun updateConsumerPreferences(dto: ConsumerPreferenceDto): NetworkResult<ConsumerPreferenceDto> =
+        safeApiCall { api.updateConsumerPreferences(dto) }
+
+    suspend fun trackRecentlyViewed(dealId: String): NetworkResult<MessageResponse> =
+        safeApiCall { api.trackRecentlyViewed(dealId) }
 }

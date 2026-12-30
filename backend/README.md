@@ -1,45 +1,78 @@
-# ExpiryX Backend
+# ExpiryX Backend — Complete Setup Guide (Windows)
 
-Modular FastAPI backend for ExpiryX with SQLAlchemy 2.0, Alembic migrations, Argon2 password hashing, JWT refresh-token rotation, APScheduler expiry notifications, and optional FCM push integration.
+Python **FastAPI** backend with **SQLAlchemy 2.0**, **PostgreSQL** (production) / **SQLite** (local dev), **Alembic** migrations, **Firebase Admin SDK** authentication, **Multi-Profile** support, **APScheduler** expiry reminders, and authenticated **WebSockets** for real-time Android & website sync.
 
-## Local Setup
+---
+
+## 1. Windows Local Setup (PowerShell)
 
 ```powershell
+# 1. Navigate to backend
 cd backend
+
+# 2. Create and activate virtual environment
 python -m venv .venv
 .venv\Scripts\Activate.ps1
+
+# 3. Install dependencies
 pip install -r requirements.txt
+
+# 4. Create your local .env from template
 Copy-Item .env.example .env
 ```
 
-Initialize schema & seed default categories and configuration:
+Open `backend/.env` and configure:
+- `DATABASE_URL` — Leave as `sqlite:///./expiryx_dev.db` for quick local dev, or set your PostgreSQL URL (`postgresql+psycopg://user:password@localhost:5432/expiryx`).
+- `JWT_SECRET_KEY` — Generate a strong random secret:
+  ```powershell
+  python -c "import secrets; print(secrets.token_hex(32))"
+  ```
+- `FIREBASE_PROJECT_ID` — Your Firebase Project ID (from Firebase Console → Project settings).
+- `FIREBASE_CREDENTIALS_PATH` — Absolute path to your downloaded Firebase service account JSON file (**never commit this file!**).
+- `GOOGLE_CLIENT_ID` — Optional Web OAuth client ID (from Firebase Console → Authentication → Google).
+- `CORS_ORIGINS` — Comma-separated allowed origins (e.g. `http://localhost:3000,http://127.0.0.1:8000,http://10.0.2.2:8000`).
+
+---
+
+## 2. Run Database Migrations & Seed
 
 ```powershell
 alembic upgrade head
 python -m app.db.seed
 ```
 
-To bootstrap an administrator account safely (no hardcoded password in code), set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env` before running `python -m app.db.seed`.
+To create an admin account safely (never hardcoded), set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env` before running `python -m app.db.seed`.
 
-Run the development server (bind to `0.0.0.0` so Android emulators/devices on the same LAN can connect):
+---
+
+## 3. Start the API Server
 
 ```powershell
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`
+- Health check (verifies DB connectivity): `http://127.0.0.1:8000/health`
+- Interactive Swagger docs: `http://127.0.0.1:8000/docs`
+- WebSockets:
+  - `ws://127.0.0.1:8000/api/v1/ws/marketplace`
+  - `ws://127.0.0.1:8000/api/v1/ws/consumer?token=<ACCESS_TOKEN>`
+  - `ws://127.0.0.1:8000/api/v1/ws/seller?token=<ACCESS_TOKEN>`
 
-## Running Tests
+---
+
+## 4. Run Automated Tests
 
 ```powershell
 pytest
 ```
 
-## Production Deployment
+---
 
-1. Set `APP_ENV=production`, `DEBUG=false`, a strong random `JWT_SECRET_KEY`, and a PostgreSQL `DATABASE_URL`.
-2. Deploy with Docker Compose (`docker compose up --build -d`) or a managed container host running:
-   ```sh
-   alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000
-   ```
-3. Configure HTTPS in front of the API (reverse proxy / cloud load balancer) and update `CORS_ORIGINS`.
+## 5. Production Notes (PostgreSQL + Docker Compose)
+
+```powershell
+docker compose up --build -d
+```
+
+- Always set `APP_ENV=production`, `DEBUG=false`, a strong `JWT_SECRET_KEY`, explicit `CORS_ORIGINS` (never `*`), and a PostgreSQL `DATABASE_URL`.
+- Never commit `.env`, `*-firebase-adminsdk-*.json`, or service account credentials.

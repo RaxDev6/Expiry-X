@@ -1,16 +1,18 @@
 """Consumer dashboard, product CRUD, barcode lookup, and analytics service."""
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal
 import math
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import AppException, ConflictException, NotFoundException
-from app.core.realtime import enqueue_sync_event
+from app.core.exceptions import AppException, NotFoundException
+from app.core.websocket import realtime_hub
 from app.models.catalog import Product, ProductCategory
 from app.models.consumer import ConsumerProduct
-from app.models.enums import ConsumerProductOutcome, ExpiryStatus
+from app.models.enums import ConsumerProductOutcome, ExpiryStatus, OrderStatus
+from app.models.seller import Deal, Order
 from app.models.user import User
 from app.schemas.common import CategoryResponse, PaginatedResponse
 from app.schemas.consumer import (
@@ -170,11 +172,25 @@ def list_products(
         "name": ConsumerProduct.name,
         "created_at": ConsumerProduct.created_at,
     }.get(sort_by, ConsumerProduct.expiry_date)
-    query = query.order_by(order_col.desc() if sort_dir == "desc" else order_col.asc())
+    ordered_col = order_col.desc() if sort_dir == "desc" else order_col.asc()
 
-    rows = [_to_response(item, user.timezone) for item in db.scalars(query).all()]
-    if status_filter is not None:
-        rows = [r for r in rows if r.expiry_status == status_filter]
+    # Fast SQL-level pagination when no dynamic expiry_status filter is requested
+    if status_filter is None:
+        total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+        offset = (page - 1) * page_size
+        page_models = db.scalars(query.order_by(ordered_col).offset(offset).limit(page_size)).all()
+        page_items = [_to_response(item, user.timezone) for item in page_models]
+        total_pages = max(1, math.ceil(total / page_size)) if page_size > 0 else 1
+        return PaginatedResponse(
+            items=page_items,
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages,
+        )
+
+    rows = [_to_response(item, user.timezone) for item in db.scalars(query.order_by(ordered_col)).all()]
+    rows = [r for r in rows if r.expiry_status == status_filter]
 
     total = len(rows)
     start = (page - 1) * page_size
@@ -326,6 +342,11 @@ def create_product(
     )
     db.commit()
     db.refresh(item)
+    realtime_hub.broadcast_user(
+        user.id,
+        "consumer_product_created",
+        {"product_id": item.id, "name": item.name, "expiry_date": item.expiry_date.isoformat()},
+    )
     return _to_response(item, user.timezone)
 
 
@@ -382,6 +403,11 @@ def update_product(
     )
     db.commit()
     db.refresh(item)
+    realtime_hub.broadcast_user(
+        user.id,
+        "consumer_product_updated",
+        {"product_id": item.id, "outcome": item.outcome.value},
+    )
     return _to_response(item, user.timezone)
 
 
@@ -405,6 +431,11 @@ def delete_product(db: Session, user: User, product_id: str) -> None:
     )
     db.delete(item)
     db.commit()
+    realtime_hub.broadcast_user(
+        user.id,
+        "consumer_product_deleted",
+        {"product_id": product_id},
+    )
 
 
 def lookup_barcode(db: Session, user: User, barcode_raw: str) -> BarcodeLookupResponse:
@@ -447,15 +478,25 @@ def lookup_barcode(db: Session, user: User, barcode_raw: str) -> BarcodeLookupRe
     return BarcodeLookupResponse(found=False, barcode=barcode)
 
 
-def get_analytics(db: Session, user: User) -> ConsumerAnalyticsResponse:
+def get_analytics(
+    db: Session,
+    user: User,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> ConsumerAnalyticsResponse:
     today = local_today(user.timezone)
-    items = db.scalars(
-        select(ConsumerProduct).where(ConsumerProduct.consumer_user_id == user.id)
-    ).all()
+    item_query = select(ConsumerProduct).where(ConsumerProduct.consumer_user_id == user.id)
+    if start_date is not None:
+        item_query = item_query.where(ConsumerProduct.expiry_date >= start_date)
+    if end_date is not None:
+        item_query = item_query.where(ConsumerProduct.expiry_date <= end_date)
+    items = db.scalars(item_query).all()
 
     consumed = 0
     expired_count = 0
+    expiring_soon = 0
     estimated_wastage = Decimal("0")
+    estimated_consumed_value = Decimal("0")
     monthly: dict[str, dict[str, int]] = defaultdict(
         lambda: {"expiring": 0, "consumed": 0, "expired": 0}
     )
@@ -474,13 +515,50 @@ def get_analytics(db: Session, user: User) -> ConsumerAnalyticsResponse:
         if item.outcome == ConsumerProductOutcome.CONSUMED:
             consumed += 1
             monthly[month_key]["consumed"] += 1
+            if item.estimated_value:
+                estimated_consumed_value += Decimal(item.estimated_value)
         elif item.outcome == ConsumerProductOutcome.EXPIRED_DISCARDED or status == ExpiryStatus.EXPIRED:
             expired_count += 1
             monthly[month_key]["expired"] += 1
             if item.estimated_value:
-                estimated_wastage += item.estimated_value
+                estimated_wastage += Decimal(item.estimated_value)
         else:
             monthly[month_key]["expiring"] += 1
+            if status in (ExpiryStatus.EXPIRING_SOON, ExpiryStatus.EXPIRING_TODAY):
+                expiring_soon += 1
+
+    # Real savings from non-cancelled marketplace reservations/orders
+    order_query = select(Order).where(
+        Order.consumer_user_id == user.id,
+        Order.status != OrderStatus.CANCELLED,
+    )
+    orders = db.scalars(order_query).all()
+    if start_date or end_date:
+        orders = [
+            o
+            for o in orders
+            if (start_date is None or o.created_at.date() >= start_date)
+            and (end_date is None or o.created_at.date() <= end_date)
+        ]
+    deal_ids = {o.deal_id for o in orders if o.deal_id}
+    deals = db.scalars(select(Deal).where(Deal.id.in_(deal_ids))).all() if deal_ids else []
+    deal_map = {d.id: d for d in deals}
+
+    money_saved = Decimal("0")
+    total_discount_spend = Decimal("0")
+    for o in orders:
+        total_discount_spend += Decimal(o.total_price)
+        deal = deal_map.get(o.deal_id) if o.deal_id else None
+        if deal:
+            per_unit_saved = max(Decimal("0"), Decimal(deal.original_price) - Decimal(o.unit_price))
+            money_saved += per_unit_saved * Decimal(o.quantity)
+
+    resolved_count = consumed + expired_count
+    waste_reduction_pct = (
+        (Decimal(consumed) / Decimal(resolved_count) * Decimal("100")).quantize(Decimal("0.01"))
+        if resolved_count > 0
+        else Decimal("0.00")
+    )
 
     trends = [
         MonthlyTrendPoint(
@@ -495,7 +573,7 @@ def get_analytics(db: Session, user: User) -> ConsumerAnalyticsResponse:
         CategoryCountPoint(
             category=cat,
             count=int(vals["count"]),
-            estimated_value=Decimal(vals["value"]),
+            estimated_value=Decimal(vals["value"]).quantize(Decimal("0.01")),
         )
         for cat, vals in sorted(cat_map.items(), key=lambda kv: int(kv[1]["count"]), reverse=True)
     ]
@@ -504,7 +582,15 @@ def get_analytics(db: Session, user: User) -> ConsumerAnalyticsResponse:
         total_tracked=len(items),
         consumed_before_expiry=consumed,
         expired_count=expired_count,
+        active_expiring_soon=expiring_soon,
         estimated_wastage=estimated_wastage.quantize(Decimal("0.01")),
-        monthly_trends=trends[-6:],
+        money_saved_on_deals=money_saved.quantize(Decimal("0.01")),
+        discounted_orders_count=len(orders),
+        total_discount_spend=total_discount_spend.quantize(Decimal("0.01")),
+        estimated_value_consumed=estimated_consumed_value.quantize(Decimal("0.01")),
+        waste_reduction_rate_pct=waste_reduction_pct,
+        date_from=start_date,
+        date_to=end_date,
+        monthly_trends=trends[-12:],
         category_distribution=distribution,
     )

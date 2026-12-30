@@ -21,7 +21,14 @@ class AuthInterceptor @Inject constructor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val path = original.url.encodedPath
-        if (path.endsWith("/auth/login") || path.endsWith("/auth/register") || path.endsWith("/auth/refresh")) {
+        val isPublicAuth = path.endsWith("/auth/login") ||
+            path.endsWith("/auth/register") ||
+            path.endsWith("/auth/refresh") ||
+            path.endsWith("/auth/google") ||
+            path.endsWith("/auth/forgot-password") ||
+            path.endsWith("/auth/reset-password") ||
+            path.endsWith("/auth/verify-email")
+        if (isPublicAuth) {
             return chain.proceed(original)
         }
         val token = runBlocking { sessionManager.getAccessToken() }

@@ -97,6 +97,7 @@ data class UserDto(
     val status: String,
     @SerializedName("email_verified") val emailVerified: Boolean,
     @SerializedName("auth_provider") val authProvider: String = "email",
+    @SerializedName("firebase_uid") val firebaseUid: String? = null,
     @SerializedName("role_selected") val roleSelected: Boolean = true,
     @SerializedName("is_setup_complete") val isSetupComplete: Boolean = true,
     @SerializedName("display_name") val rawDisplayName: String? = null,
@@ -114,6 +115,51 @@ data class UserDto(
             ?: email
 }
 
+data class UserProfileDto(
+    val id: String,
+    @SerializedName("user_id") val userId: String,
+    val role: String,
+    @SerializedName("profile_name") val profileName: String,
+    @SerializedName("avatar_url") val avatarUrl: String? = null,
+    val phone: String? = null,
+    @SerializedName("registration_complete") val registrationComplete: Boolean = false,
+    @SerializedName("is_default") val isDefault: Boolean = false,
+    @SerializedName("business_name") val businessName: String? = null,
+    @SerializedName("owner_name") val ownerName: String? = null,
+    @SerializedName("business_category") val businessCategory: String? = null,
+    @SerializedName("business_address") val businessAddress: String? = null
+)
+
+data class ProfileCreateRequest(
+    val role: String,
+    @SerializedName("profile_name") val profileName: String,
+    @SerializedName("avatar_url") val avatarUrl: String? = null,
+    val phone: String? = null,
+    @SerializedName("registration_complete") val registrationComplete: Boolean = true,
+    @SerializedName("business_name") val businessName: String? = null,
+    @SerializedName("owner_name") val ownerName: String? = null,
+    @SerializedName("business_category") val businessCategory: String? = null,
+    @SerializedName("business_address") val businessAddress: String? = null
+)
+
+data class ProfileUpdateMultiRequest(
+    @SerializedName("profile_name") val profileName: String? = null,
+    @SerializedName("avatar_url") val avatarUrl: String? = null,
+    val phone: String? = null,
+    @SerializedName("business_name") val businessName: String? = null,
+    @SerializedName("owner_name") val ownerName: String? = null,
+    @SerializedName("business_category") val businessCategory: String? = null,
+    @SerializedName("business_address") val businessAddress: String? = null
+)
+
+data class AuthStateResponse(
+    @SerializedName("auth_state") val authState: String,
+    @SerializedName("active_profile_id") val activeProfileId: String? = null,
+    @SerializedName("active_role") val activeRole: String,
+    val profiles: List<UserProfileDto> = emptyList(),
+    val user: UserDto
+)
+
 data class AuthTokenResponse(
     @SerializedName("access_token") val accessToken: String,
     @SerializedName("refresh_token") val refreshToken: String,
@@ -121,6 +167,9 @@ data class AuthTokenResponse(
     @SerializedName("expires_in") val expiresIn: Int,
     val user: UserDto,
     @SerializedName("needs_role_selection") val needsRoleSelection: Boolean = false,
+    @SerializedName("active_profile_id") val activeProfileId: String? = null,
+    @SerializedName("auth_state") val authState: String = "ready",
+    val profiles: List<UserProfileDto> = emptyList(),
     @SerializedName("dev_verification_otp") val devVerificationOtp: String? = null
 )
 

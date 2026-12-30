@@ -75,19 +75,6 @@ class ConsumerRepository @Inject constructor(
     suspend fun lookupBarcode(barcode: String): NetworkResult<BarcodeLookupDto> =
         safeApiCall { api.lookupBarcode(barcode) }
 
-    suspend fun checkDuplicate(
-        barcode: String? = null,
-        expiryDate: String? = null,
-        name: String? = null
-    ): NetworkResult<ConsumerDuplicateCheckDto> =
-        safeApiCall { api.checkConsumerDuplicate(barcode = barcode, expiryDate = expiryDate, name = name) }
-
-    suspend fun findLocalDuplicate(barcode: String, expiryDate: String): CachedConsumerProduct? =
-        dao.findActiveProductDuplicate(barcode, expiryDate)
-
-    suspend fun findLocalByBarcode(barcode: String): CachedConsumerProduct? =
-        dao.findLatestProductByBarcode(barcode)
-
-    suspend fun getAnalytics(): NetworkResult<ConsumerAnalyticsDto> =
-        safeApiCall { api.getConsumerAnalytics() }
+    suspend fun getAnalytics(startDate: String? = null, endDate: String? = null): NetworkResult<ConsumerAnalyticsDto> =
+        safeApiCall { api.getConsumerAnalytics(startDate, endDate) }
 }

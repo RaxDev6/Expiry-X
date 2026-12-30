@@ -44,6 +44,8 @@ object Routes {
     const val ROLE_SELECT = "role_select"
     const val COMPLETE_ROLE_SELECT = "complete_role_select"
     const val LOGIN = "login"
+    const val PROFILE_SELECT = "profile_select"
+    const val ADD_PROFILE = "add_profile"
     const val REGISTER = "register/{role}"
     const val FORGOT_PASSWORD = "forgot_password"
     const val VERIFY_EMAIL = "verify_email/{email}/{role}?otp={otp}"
@@ -63,6 +65,7 @@ object Routes {
     const val CONSUMER_DEAL_DETAIL = "consumer/deal/{id}"
     const val CONSUMER_FAVORITES = "consumer/favorites"
     const val CONSUMER_ORDERS = "consumer/orders"
+    const val CONSUMER_PREFERENCES = "consumer/preferences"
 
     // Seller tabs
     const val SELLER_DASHBOARD = "seller/dashboard"
@@ -78,6 +81,7 @@ object Routes {
     const val SELLER_ADD_BATCH = "seller/add_batch/{inventoryId}"
     const val SELLER_CREATE_DEAL = "seller/create_deal/{batchId}"
     const val SELLER_ANALYTICS = "seller/analytics"
+    const val SELLER_INTELLIGENCE = "seller/intelligence"
     const val SELLER_ORDERS = "seller/orders"
     const val SELLER_BULK_IMPORT = "seller/bulk_import"
     const val SELLER_ACTIVITY = "seller/activity"
@@ -127,8 +131,7 @@ fun ExpiryXAppRoot(sessionManager: SessionManager) {
             currentSession.isAuthenticated && currentSession.role == "consumer" -> Routes.CONSUMER_HOME
             currentSession.isAuthenticated && currentSession.role == "seller" -> Routes.SELLER_DASHBOARD
             currentSession.isAuthenticated && currentSession.role == "admin" -> Routes.ADMIN_DASHBOARD
-            currentSession.onboardingSeen -> Routes.LOGIN
-            else -> Routes.ONBOARDING
+            else -> Routes.LOGIN
         }
     }
 
@@ -238,15 +241,31 @@ private fun ExpiryXNavGraph(
             LoginScreen(
                 onNavigateToRegister = { navController.navigate(Routes.ROLE_SELECT) },
                 onNavigateToForgotPassword = { navController.navigate(Routes.FORGOT_PASSWORD) },
-                onAuthenticated = { role, needsRoleSelection ->
-                    if (needsRoleSelection) {
-                        navController.navigate(Routes.COMPLETE_ROLE_SELECT) {
+                onAuthenticated = { role, authState ->
+                    when (authState) {
+                        "multiple_profiles" -> navController.navigate(Routes.PROFILE_SELECT) {
                             popUpTo(0) { inclusive = true }
                         }
-                    } else {
-                        onNavigateToRoleHome(role)
+                        "role_not_selected", "registration_incomplete", "profile_incomplete" ->
+                            navController.navigate(Routes.COMPLETE_ROLE_SELECT) {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        else -> onNavigateToRoleHome(role)
                     }
                 }
+            )
+        }
+        composable(Routes.PROFILE_SELECT) {
+            com.expiryx.ui.auth.ProfileSelectorScreen(
+                onProfileSelected = onNavigateToRoleHome,
+                onAddProfile = { navController.navigate(Routes.ADD_PROFILE) },
+                onSignOut = onLogout
+            )
+        }
+        composable(Routes.ADD_PROFILE) {
+            com.expiryx.ui.auth.AddProfileScreen(
+                onBack = { navController.popBackStack() },
+                onProfileCreated = onNavigateToRoleHome
             )
         }
         composable(
@@ -454,8 +473,12 @@ private fun ExpiryXNavGraph(
             DiscoverDealsScreen(
                 onOpenDeal = { id -> navController.navigate("consumer/deal/$id") },
                 onOpenFavorites = { navController.navigate(Routes.CONSUMER_FAVORITES) },
-                onOpenOrders = { navController.navigate(Routes.CONSUMER_ORDERS) }
+                onOpenOrders = { navController.navigate(Routes.CONSUMER_ORDERS) },
+                onOpenPreferences = { navController.navigate(Routes.CONSUMER_PREFERENCES) }
             )
+        }
+        composable(Routes.CONSUMER_PREFERENCES) {
+            ConsumerPreferencesScreen(onBack = { navController.popBackStack() })
         }
         composable(
             route = Routes.CONSUMER_DEAL_DETAIL,
@@ -474,18 +497,30 @@ private fun ExpiryXNavGraph(
             ConsumerOrdersScreen(onBack = { navController.popBackStack() })
         }
         composable(Routes.CONSUMER_NOTIFICATIONS) { NotificationsScreen() }
-        composable(Routes.CONSUMER_PROFILE) { ProfileScreen(onLoggedOut = onLogout) }
+        composable(Routes.CONSUMER_PROFILE) {
+            ProfileScreen(
+                onLoggedOut = onLogout,
+                onSwitchProfile = { navController.navigate(Routes.PROFILE_SELECT) }
+            )
+        }
 
         // Seller
         composable(Routes.SELLER_DASHBOARD) {
             SellerDashboardScreen(
                 onOpenAnalytics = { navController.navigate(Routes.SELLER_ANALYTICS) },
+                onOpenIntelligence = { navController.navigate(Routes.SELLER_INTELLIGENCE) },
                 onOpenOrders = { navController.navigate(Routes.SELLER_ORDERS) },
                 onAddInventory = { navController.navigate(Routes.SELLER_ADD_INVENTORY) },
                 onScanInventory = { navController.navigate("scanner/${ScanTargetMode.SELLER_INVENTORY.name}") },
                 onOpenBulkImport = { navController.navigate(Routes.SELLER_BULK_IMPORT) },
                 onOpenActivity = { navController.navigate(Routes.SELLER_ACTIVITY) },
                 onOpenInventory = { id -> navController.navigate("seller/inventory/$id") }
+            )
+        }
+        composable(Routes.SELLER_INTELLIGENCE) {
+            SellerIntelligenceScreen(
+                onBack = { navController.popBackStack() },
+                onCreateDeal = { batchId -> navController.navigate("seller/create_deal/$batchId") }
             )
         }
         composable(Routes.SELLER_INVENTORY) {
@@ -560,10 +595,9 @@ private fun ExpiryXNavGraph(
             SellerOrdersScreen(onBack = { navController.popBackStack() })
         }
         composable(Routes.SELLER_PROFILE) {
-            SellerProfileScreen(
-                onOpenActivity = { navController.navigate(Routes.SELLER_ACTIVITY) },
-                onOpenBulkImport = { navController.navigate(Routes.SELLER_BULK_IMPORT) },
-                onLoggedOut = onLogout
+            ProfileScreen(
+                onLoggedOut = onLogout,
+                onSwitchProfile = { navController.navigate(Routes.PROFILE_SELECT) }
             )
         }
 

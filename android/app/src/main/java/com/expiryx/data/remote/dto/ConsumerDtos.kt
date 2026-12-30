@@ -76,7 +76,13 @@ data class ConsumerAnalyticsDto(
     @SerializedName("total_tracked") val totalTracked: Int,
     @SerializedName("consumed_before_expiry") val consumedBeforeExpiry: Int,
     @SerializedName("expired_count") val expiredCount: Int,
+    @SerializedName("active_expiring_soon") val activeExpiringSoon: Int = 0,
     @SerializedName("estimated_wastage") val estimatedWastage: String,
+    @SerializedName("money_saved_on_deals") val moneySavedOnDeals: String = "0.00",
+    @SerializedName("discounted_orders_count") val discountedOrdersCount: Int = 0,
+    @SerializedName("total_discount_spend") val totalDiscountSpend: String = "0.00",
+    @SerializedName("estimated_value_consumed") val estimatedValueConsumed: String = "0.00",
+    @SerializedName("waste_reduction_rate_pct") val wasteReductionRatePct: String = "0.00",
     @SerializedName("monthly_trends") val monthlyTrends: List<MonthlyTrendPointDto>,
     @SerializedName("category_distribution") val categoryDistribution: List<CategoryCountPointDto>
 )

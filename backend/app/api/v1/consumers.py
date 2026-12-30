@@ -128,10 +128,12 @@ def lookup_barcode(
 
 @router.get("/analytics", response_model=ConsumerAnalyticsResponse)
 def get_analytics(
+    start_date: date | None = None,
+    end_date: date | None = None,
     user: User = Depends(require_consumer),
     db: Session = Depends(get_db),
 ) -> ConsumerAnalyticsResponse:
-    return consumer_service.get_analytics(db, user)
+    return consumer_service.get_analytics(db, user, start_date=start_date, end_date=end_date)
 
 
 @router.get("/favorites", response_model=list[DealResponse])

@@ -23,8 +23,10 @@ router = APIRouter(tags=["Deals"])
 def discover_deals(
     search: str | None = None,
     category_id: str | None = None,
+    seller_user_id: str | None = None,
     min_price: Decimal | None = Query(default=None, ge=0),
     max_price: Decimal | None = Query(default=None, ge=0),
+    max_distance_km: float | None = Query(default=None, gt=0, le=200),
     sort_by: str = Query(
         default="discount", pattern="^(discount|price_asc|price_desc|expiry|distance)$"
     ),
@@ -40,8 +42,10 @@ def discover_deals(
         current_user=current_user,
         search=search,
         category_id=category_id,
+        seller_user_id=seller_user_id,
         min_price=min_price,
         max_price=max_price,
+        max_distance_km=max_distance_km,
         sort_by=sort_by,
         lat=lat,
         lon=lon,

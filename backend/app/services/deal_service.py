@@ -1,4 +1,4 @@
-"""Consumer deal discovery, favorites, real order records, and reporting service."""
+"""Consumer deal discovery, personalization, nearby shops, favorites, real orders, and reporting."""
 from decimal import Decimal
 import math
 
@@ -6,7 +6,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException, ForbiddenException, NotFoundException
-from app.models.consumer import Favorite
+from app.core.websocket import realtime_hub
+from app.models.consumer import ConsumerPreference, Favorite, RecentlyViewedDeal
 from app.models.enums import (
     BatchEventType,
     DealStatus,
@@ -19,6 +20,12 @@ from app.models.seller import Deal, InventoryActivityLog, Order
 from app.models.system import ProductReport
 from app.models.user import SellerProfile, User
 from app.schemas.common import PaginatedResponse
+from app.schemas.intelligence import (
+    ConsumerPreferenceResponse,
+    ConsumerPreferenceUpdateRequest,
+    NearbyShopResponse,
+    PersonalizedDealsResponse,
+)
 from app.schemas.seller import (
     DealResponse,
     OrderCreateRequest,
@@ -26,37 +33,91 @@ from app.schemas.seller import (
     ReportCreateRequest,
     SellerSummaryResponse,
 )
+from app.services.intelligence_service import (
+    check_batch_sale_safety,
+    classify_risk_level,
+    get_policy_for_category,
+    load_policy_map,
+)
 from app.services.notification_service import create_notification
 from app.utils.expiry import days_until_expiry
 from app.utils.geo import haversine_km
 from app.utils.time import ensure_utc, local_today, utc_now
 
 
+def _parse_csv_ids(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _get_or_create_consumer_pref(db: Session, user_id: str) -> ConsumerPreference:
+    pref = db.scalar(select(ConsumerPreference).where(ConsumerPreference.user_id == user_id))
+    if pref is None:
+        pref = ConsumerPreference(user_id=user_id)
+        db.add(pref)
+        db.flush()
+    return pref
+
+
 def _deactivate_stale_deals(db: Session) -> None:
     today = local_today("UTC")
     now = utc_now()
+    policy_map = load_policy_map(db)
     active_deals = db.scalars(select(Deal).where(Deal.status == DealStatus.ACTIVE)).all()
-    changed = False
+    deactivated: list[tuple[str, str]] = []
+
     for deal in active_deals:
         valid_until = ensure_utc(deal.valid_until)
+        new_status: DealStatus | None = None
+        reason: str | None = None
         if deal.expiry_date < today:
-            deal.status = DealStatus.EXPIRED
-            deal.deactivation_reason = "Batch has expired"
-            changed = True
+            new_status = DealStatus.EXPIRED
+            reason = "Batch has expired"
         elif valid_until and valid_until <= now:
-            deal.status = DealStatus.EXPIRED
-            deal.deactivation_reason = "Listing validity ended"
-            changed = True
+            new_status = DealStatus.EXPIRED
+            reason = "Listing validity ended"
         elif deal.available_quantity <= 0 or (deal.batch and deal.batch.quantity <= 0):
-            deal.status = DealStatus.SOLD_OUT
-            deal.deactivation_reason = "Available quantity reached zero"
-            changed = True
-        elif deal.batch and deal.batch.stock_status in (StockStatus.EXPIRED, StockStatus.REMOVED):
-            deal.status = DealStatus.EXPIRED
-            deal.deactivation_reason = "Underlying batch expired or removed"
-            changed = True
-    if changed:
+            new_status = DealStatus.SOLD_OUT
+            reason = "Available quantity reached zero"
+        elif deal.batch:
+            policy = get_policy_for_category(policy_map, deal.category_id)
+            safe, safety_reason = check_batch_sale_safety(deal.batch, today, policy)
+            if not safe:
+                new_status = DealStatus.EXPIRED
+                reason = safety_reason or "Underlying batch is unsafe or expired"
+
+        if new_status is not None:
+            deal.status = new_status
+            deal.deactivation_reason = reason
+            deactivated.append((deal.id, new_status.value))
+
+    if deactivated:
         db.commit()
+        for deal_id, st in deactivated:
+            realtime_hub.broadcast_marketplace(
+                "deal_deactivated",
+                {"deal_id": deal_id, "status": st},
+            )
+
+
+def _is_deal_live_and_valid(deal: Deal, today, now, policy_map) -> bool:
+    if deal.status != DealStatus.ACTIVE:
+        return False
+    if deal.available_quantity <= 0 or deal.expiry_date < today:
+        return False
+    valid_from = ensure_utc(deal.valid_from)
+    valid_until = ensure_utc(deal.valid_until)
+    if valid_from and valid_from > now:
+        return False
+    if valid_until and valid_until <= now:
+        return False
+    if deal.batch:
+        policy = get_policy_for_category(policy_map, deal.category_id)
+        safe, _ = check_batch_sale_safety(deal.batch, today, policy)
+        if not safe:
+            return False
+    return True
 
 
 def _map_deal(
@@ -65,6 +126,7 @@ def _map_deal(
     favorite_ids: set[str],
     user_lat: float | None,
     user_lon: float | None,
+    policy_map: dict | None = None,
 ) -> DealResponse:
     today = local_today("UTC")
     distance = None
@@ -78,6 +140,17 @@ def _map_deal(
         distance = haversine_km(
             user_lat, user_lon, seller_profile.latitude, seller_profile.longitude
         )
+
+    days_left = days_until_expiry(deal.expiry_date, today)
+    risk = None
+    if policy_map is not None:
+        policy = get_policy_for_category(policy_map, deal.category_id)
+        risk = classify_risk_level(days_left, policy).value
+
+    savings = max(
+        Decimal("0.00"),
+        (Decimal(deal.original_price) - Decimal(deal.discounted_price)).quantize(Decimal("0.01")),
+    )
 
     return DealResponse(
         id=deal.id,
@@ -103,7 +176,7 @@ def _map_deal(
         discounted_price=deal.discounted_price,
         available_quantity=deal.available_quantity,
         expiry_date=deal.expiry_date,
-        days_until_expiry=days_until_expiry(deal.expiry_date, today),
+        days_until_expiry=days_left,
         valid_from=deal.valid_from,
         valid_until=deal.valid_until,
         fulfillment_type=deal.fulfillment_type,
@@ -111,8 +184,38 @@ def _map_deal(
         deactivation_reason=deal.deactivation_reason,
         distance_km=distance,
         is_favorite=deal.id in favorite_ids,
+        views_count=deal.views_count,
+        saves_count=deal.saves_count,
+        recommended_discount_pct=deal.recommended_discount_pct,
+        seller_latitude=seller_profile.latitude if seller_profile else None,
+        seller_longitude=seller_profile.longitude if seller_profile else None,
+        savings_amount=savings,
+        risk_level=risk,
         created_at=deal.created_at,
     )
+
+
+def _resolve_effective_coords(
+    db: Session,
+    current_user: User | None,
+    lat: float | None,
+    lon: float | None,
+) -> tuple[float | None, float | None, str | None, float]:
+    """Use query coords if provided, otherwise fall back to saved manual consumer location."""
+    if lat is not None and lon is not None:
+        return lat, lon, "Current location", 10.0
+    if current_user:
+        pref = db.scalar(
+            select(ConsumerPreference).where(ConsumerPreference.user_id == current_user.id)
+        )
+        if pref and pref.manual_latitude is not None and pref.manual_longitude is not None:
+            return (
+                pref.manual_latitude,
+                pref.manual_longitude,
+                pref.manual_location_name or "Selected area",
+                pref.search_radius_km,
+            )
+    return None, None, None, 10.0
 
 
 def discover_deals(
@@ -121,8 +224,10 @@ def discover_deals(
     current_user: User | None = None,
     search: str | None = None,
     category_id: str | None = None,
+    seller_user_id: str | None = None,
     min_price: Decimal | None = None,
     max_price: Decimal | None = None,
+    max_distance_km: float | None = None,
     sort_by: str = "discount",
     lat: float | None = None,
     lon: float | None = None,
@@ -131,6 +236,9 @@ def discover_deals(
 ) -> PaginatedResponse[DealResponse]:
     _deactivate_stale_deals(db)
     today = local_today("UTC")
+    now = utc_now()
+    policy_map = load_policy_map(db)
+    eff_lat, eff_lon, _, _ = _resolve_effective_coords(db, current_user, lat, lon)
 
     query = select(Deal).where(
         Deal.status == DealStatus.ACTIVE,
@@ -139,6 +247,8 @@ def discover_deals(
     )
     if category_id:
         query = query.where(Deal.category_id == category_id)
+    if seller_user_id:
+        query = query.where(Deal.seller_user_id == seller_user_id)
     if min_price is not None:
         query = query.where(Deal.discounted_price >= min_price)
     if max_price is not None:
@@ -147,7 +257,9 @@ def discover_deals(
         pattern = f"%{search.strip()}%"
         query = query.where(or_(Deal.title.ilike(pattern), Deal.description.ilike(pattern)))
 
-    deals = db.scalars(query).all()
+    deals = [
+        d for d in db.scalars(query).all() if _is_deal_live_and_valid(d, today, now, policy_map)
+    ]
     seller_ids = {d.seller_user_id for d in deals}
     sellers = (
         db.scalars(select(SellerProfile).where(SellerProfile.user_id.in_(seller_ids))).all()
@@ -164,14 +276,21 @@ def discover_deals(
             ).all()
         )
 
-    mapped = [_map_deal(d, seller_map.get(d.seller_user_id), fav_ids, lat, lon) for d in deals]
+    mapped = [
+        _map_deal(d, seller_map.get(d.seller_user_id), fav_ids, eff_lat, eff_lon, policy_map)
+        for d in deals
+    ]
+    if max_distance_km is not None and eff_lat is not None and eff_lon is not None:
+        mapped = [
+            d for d in mapped if d.distance_km is not None and d.distance_km <= max_distance_km
+        ]
 
     if sort_by == "price_asc":
         mapped.sort(key=lambda d: d.discounted_price)
     elif sort_by == "price_desc":
         mapped.sort(key=lambda d: d.discounted_price, reverse=True)
     elif sort_by == "expiry":
-        mapped.sort(key=lambda d: d.expiry_date)
+        mapped.sort(key=lambda d: (d.expiry_date, -d.discount_percentage))
     elif sort_by == "distance":
         mapped.sort(key=lambda d: d.distance_km if d.distance_km is not None else 999999.0)
     else:  # highest discount first
@@ -195,11 +314,37 @@ def get_deal_detail(
     current_user: User | None = None,
     lat: float | None = None,
     lon: float | None = None,
+    track_view: bool = True,
 ) -> DealResponse:
     _deactivate_stale_deals(db)
     deal = db.get(Deal, deal_id)
     if deal is None:
         raise NotFoundException("Deal not found")
+    policy_map = load_policy_map(db)
+    eff_lat, eff_lon, _, _ = _resolve_effective_coords(db, current_user, lat, lon)
+
+    if track_view:
+        deal.views_count = (deal.views_count or 0) + 1
+        if current_user:
+            existing_view = db.scalar(
+                select(RecentlyViewedDeal).where(
+                    RecentlyViewedDeal.consumer_user_id == current_user.id,
+                    RecentlyViewedDeal.deal_id == deal.id,
+                )
+            )
+            if existing_view:
+                existing_view.viewed_at = utc_now()
+            else:
+                db.add(
+                    RecentlyViewedDeal(
+                        consumer_user_id=current_user.id,
+                        deal_id=deal.id,
+                        viewed_at=utc_now(),
+                    )
+                )
+        db.commit()
+        db.refresh(deal)
+
     sp = db.scalar(select(SellerProfile).where(SellerProfile.user_id == deal.seller_user_id))
     fav_ids: set[str] = set()
     if current_user:
@@ -210,7 +355,7 @@ def get_deal_detail(
         )
         if exists:
             fav_ids.add(deal.id)
-    return _map_deal(deal, sp, fav_ids, lat, lon)
+    return _map_deal(deal, sp, fav_ids, eff_lat, eff_lon, policy_map)
 
 
 def get_seller_summary(db: Session, seller_user_id: str) -> SellerSummaryResponse:
@@ -231,6 +376,264 @@ def get_seller_summary(db: Session, seller_user_id: str) -> SellerSummaryRespons
     )
 
 
+def discover_nearby_shops(
+    db: Session,
+    *,
+    current_user: User | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+    radius_km: float | None = None,
+    search: str | None = None,
+) -> list[NearbyShopResponse]:
+    _deactivate_stale_deals(db)
+    today = local_today("UTC")
+    now = utc_now()
+    policy_map = load_policy_map(db)
+    eff_lat, eff_lon, _, pref_radius = _resolve_effective_coords(db, current_user, lat, lon)
+    eff_radius = radius_km if radius_km is not None else pref_radius
+
+    deals = [
+        d
+        for d in db.scalars(
+            select(Deal).where(
+                Deal.status == DealStatus.ACTIVE,
+                Deal.available_quantity > 0,
+                Deal.expiry_date >= today,
+            )
+        ).all()
+        if _is_deal_live_and_valid(d, today, now, policy_map)
+    ]
+    if not deals:
+        return []
+
+    deals_by_seller: dict[str, list[Deal]] = {}
+    for d in deals:
+        deals_by_seller.setdefault(d.seller_user_id, []).append(d)
+
+    sellers = db.scalars(
+        select(SellerProfile).where(SellerProfile.user_id.in_(list(deals_by_seller.keys())))
+    ).all()
+
+    results: list[NearbyShopResponse] = []
+    search_lower = search.strip().lower() if search else None
+    for sp in sellers:
+        if search_lower:
+            haystack = f"{sp.business_name} {sp.business_category} {sp.business_address}".lower()
+            if search_lower not in haystack:
+                continue
+        distance = None
+        if (
+            eff_lat is not None
+            and eff_lon is not None
+            and sp.latitude is not None
+            and sp.longitude is not None
+        ):
+            distance = haversine_km(eff_lat, eff_lon, sp.latitude, sp.longitude)
+            if eff_radius and distance > eff_radius:
+                continue
+
+        shop_deals = deals_by_seller[sp.user_id]
+        cats = sorted({d.category.name for d in shop_deals if d.category and d.category.name})
+        results.append(
+            NearbyShopResponse(
+                seller_user_id=sp.user_id,
+                business_name=sp.business_name,
+                business_category=sp.business_category,
+                business_address=sp.business_address,
+                logo_url=sp.logo_url,
+                verification_status=sp.verification_status,
+                latitude=sp.latitude,
+                longitude=sp.longitude,
+                distance_km=distance,
+                active_deals_count=len(shop_deals),
+                max_discount_pct=max(Decimal(d.discount_percentage) for d in shop_deals),
+                min_deal_price=min(Decimal(d.discounted_price) for d in shop_deals),
+                earliest_deal_expiry=min(d.expiry_date for d in shop_deals),
+                categories=cats,
+            )
+        )
+
+    results.sort(
+        key=lambda s: (
+            s.distance_km if s.distance_km is not None else 999999.0,
+            -s.active_deals_count,
+        )
+    )
+    return results
+
+
+def get_consumer_preferences(db: Session, user: User) -> ConsumerPreferenceResponse:
+    pref = _get_or_create_consumer_pref(db, user.id)
+    db.commit()
+    return ConsumerPreferenceResponse(
+        preferred_category_ids=_parse_csv_ids(pref.preferred_category_ids_csv),
+        max_budget=pref.max_budget,
+        manual_location_name=pref.manual_location_name,
+        manual_latitude=pref.manual_latitude,
+        manual_longitude=pref.manual_longitude,
+        search_radius_km=pref.search_radius_km,
+    )
+
+
+def update_consumer_preferences(
+    db: Session, user: User, payload: ConsumerPreferenceUpdateRequest
+) -> ConsumerPreferenceResponse:
+    pref = _get_or_create_consumer_pref(db, user.id)
+    if payload.preferred_category_ids is not None:
+        clean = sorted({cid.strip() for cid in payload.preferred_category_ids if cid.strip()})
+        pref.preferred_category_ids_csv = ",".join(clean)
+    if payload.max_budget is not None:
+        pref.max_budget = payload.max_budget
+    if payload.manual_location_name is not None:
+        pref.manual_location_name = payload.manual_location_name.strip() or None
+    if payload.manual_latitude is not None:
+        pref.manual_latitude = payload.manual_latitude
+    if payload.manual_longitude is not None:
+        pref.manual_longitude = payload.manual_longitude
+    if payload.search_radius_km is not None:
+        pref.search_radius_km = payload.search_radius_km
+    db.commit()
+    db.refresh(pref)
+    return ConsumerPreferenceResponse(
+        preferred_category_ids=_parse_csv_ids(pref.preferred_category_ids_csv),
+        max_budget=pref.max_budget,
+        manual_location_name=pref.manual_location_name,
+        manual_latitude=pref.manual_latitude,
+        manual_longitude=pref.manual_longitude,
+        search_radius_km=pref.search_radius_km,
+    )
+
+
+def record_recently_viewed(db: Session, user: User, deal_id: str) -> None:
+    deal = db.get(Deal, deal_id)
+    if deal is None:
+        raise NotFoundException("Deal not found")
+    existing = db.scalar(
+        select(RecentlyViewedDeal).where(
+            RecentlyViewedDeal.consumer_user_id == user.id,
+            RecentlyViewedDeal.deal_id == deal_id,
+        )
+    )
+    if existing:
+        existing.viewed_at = utc_now()
+    else:
+        db.add(
+            RecentlyViewedDeal(
+                consumer_user_id=user.id,
+                deal_id=deal_id,
+                viewed_at=utc_now(),
+            )
+        )
+    db.commit()
+
+
+def list_recently_viewed(
+    db: Session,
+    user: User,
+    lat: float | None = None,
+    lon: float | None = None,
+    limit: int = 12,
+) -> list[DealResponse]:
+    _deactivate_stale_deals(db)
+    policy_map = load_policy_map(db)
+    eff_lat, eff_lon, _, _ = _resolve_effective_coords(db, user, lat, lon)
+    rows = db.scalars(
+        select(RecentlyViewedDeal)
+        .where(RecentlyViewedDeal.consumer_user_id == user.id)
+        .order_by(RecentlyViewedDeal.viewed_at.desc())
+        .limit(limit)
+    ).all()
+    deals = [r.deal for r in rows if r.deal is not None]
+    seller_ids = {d.seller_user_id for d in deals}
+    sellers = (
+        db.scalars(select(SellerProfile).where(SellerProfile.user_id.in_(seller_ids))).all()
+        if seller_ids
+        else []
+    )
+    seller_map = {s.user_id: s for s in sellers}
+    fav_ids = set(
+        db.scalars(select(Favorite.deal_id).where(Favorite.consumer_user_id == user.id)).all()
+    )
+    return [
+        _map_deal(d, seller_map.get(d.seller_user_id), fav_ids, eff_lat, eff_lon, policy_map)
+        for d in deals
+    ]
+
+
+def get_personalized_deals(
+    db: Session,
+    user: User,
+    lat: float | None = None,
+    lon: float | None = None,
+    radius_km: float | None = None,
+) -> PersonalizedDealsResponse:
+    """Personalized deal feed requiring zero sensitive personal data."""
+    _deactivate_stale_deals(db)
+    pref = _get_or_create_consumer_pref(db, user.id)
+    preferred_cats = set(_parse_csv_ids(pref.preferred_category_ids_csv))
+    eff_lat, eff_lon, loc_label, pref_radius = _resolve_effective_coords(db, user, lat, lon)
+    eff_radius = radius_km if radius_km is not None else pref_radius
+
+    all_page = discover_deals(
+        db,
+        current_user=user,
+        lat=eff_lat,
+        lon=eff_lon,
+        sort_by="discount",
+        page=1,
+        page_size=100,
+    )
+    active_deals = all_page.items
+
+    def score_deal(d: DealResponse) -> float:
+        score = float(d.discount_percentage) * 0.6
+        if d.category_id and d.category_id in preferred_cats:
+            score += 35.0
+        if pref.max_budget is not None and d.discounted_price <= pref.max_budget:
+            score += 20.0
+        if d.distance_km is not None:
+            if d.distance_km <= eff_radius:
+                score += max(0.0, 25.0 - d.distance_km * 1.5)
+        if 0 <= d.days_until_expiry <= 3:
+            score += 12.0
+        return score
+
+    recommended = sorted(active_deals, key=score_deal, reverse=True)[:12]
+    nearby = sorted(
+        [
+            d
+            for d in active_deals
+            if d.distance_km is not None and d.distance_km <= eff_radius
+        ],
+        key=lambda d: d.distance_km if d.distance_km is not None else 9999.0,
+    )[:12]
+
+    budget_cap = pref.max_budget
+    if budget_cap is not None:
+        budget_friendly = sorted(
+            [d for d in active_deals if d.discounted_price <= budget_cap],
+            key=lambda d: (d.discounted_price, -d.discount_percentage),
+        )[:12]
+    else:
+        budget_friendly = sorted(
+            active_deals,
+            key=lambda d: (d.discounted_price, -d.discount_percentage),
+        )[:12]
+
+    recently_viewed = list_recently_viewed(db, user, lat=eff_lat, lon=eff_lon, limit=10)
+    saved = list_favorites(db, user, lat=eff_lat, lon=eff_lon)
+
+    return PersonalizedDealsResponse(
+        recommended_for_you=recommended,
+        nearby_deals=nearby,
+        budget_friendly=budget_friendly,
+        recently_viewed=recently_viewed,
+        saved_offers=saved,
+        effective_location_label=loc_label,
+        effective_radius_km=eff_radius,
+    )
+
+
 def toggle_favorite(db: Session, user: User, deal_id: str) -> bool:
     deal = db.get(Deal, deal_id)
     if deal is None:
@@ -242,15 +645,24 @@ def toggle_favorite(db: Session, user: User, deal_id: str) -> bool:
     )
     if existing:
         db.delete(existing)
+        deal.saves_count = max(0, (deal.saves_count or 0) - 1)
         db.commit()
         return False
     db.add(Favorite(consumer_user_id=user.id, deal_id=deal_id))
+    deal.saves_count = (deal.saves_count or 0) + 1
     db.commit()
     return True
 
 
-def list_favorites(db: Session, user: User) -> list[DealResponse]:
+def list_favorites(
+    db: Session,
+    user: User,
+    lat: float | None = None,
+    lon: float | None = None,
+) -> list[DealResponse]:
     _deactivate_stale_deals(db)
+    policy_map = load_policy_map(db)
+    eff_lat, eff_lon, _, _ = _resolve_effective_coords(db, user, lat, lon)
     favs = db.scalars(
         select(Favorite)
         .where(Favorite.consumer_user_id == user.id)
@@ -265,16 +677,22 @@ def list_favorites(db: Session, user: User) -> list[DealResponse]:
     )
     seller_map = {s.user_id: s for s in sellers}
     fav_ids = {d.id for d in deals}
-    return [_map_deal(d, seller_map.get(d.seller_user_id), fav_ids, None, None) for d in deals]
+    return [
+        _map_deal(d, seller_map.get(d.seller_user_id), fav_ids, eff_lat, eff_lon, policy_map)
+        for d in deals
+    ]
 
 
 def create_order(db: Session, user: User, payload: OrderCreateRequest) -> OrderResponse:
     _deactivate_stale_deals(db)
+    today = local_today("UTC")
+    now = utc_now()
+    policy_map = load_policy_map(db)
     deal = db.get(Deal, payload.deal_id)
     if deal is None:
         raise NotFoundException("Deal not found")
-    if deal.status != DealStatus.ACTIVE:
-        raise AppException("This deal is no longer available", status_code=400)
+    if not _is_deal_live_and_valid(deal, today, now, policy_map):
+        raise AppException("This deal is no longer valid or safe to purchase", status_code=400)
     if payload.quantity > deal.available_quantity:
         raise AppException(
             f"Only {deal.available_quantity} units available for this deal", status_code=400
@@ -335,6 +753,21 @@ def create_order(db: Session, user: User, payload: OrderCreateRequest) -> OrderR
     )
     db.commit()
     db.refresh(order)
+
+    # Real-time sync to marketplace and seller
+    realtime_hub.broadcast_marketplace(
+        "deal_stock_changed" if deal.status == DealStatus.ACTIVE else "deal_deactivated",
+        {
+            "deal_id": deal.id,
+            "available_quantity": str(deal.available_quantity),
+            "status": deal.status.value,
+        },
+    )
+    realtime_hub.broadcast_user(
+        deal.seller_user_id,
+        "order_created",
+        {"order_id": order.id, "deal_id": deal.id, "total_price": str(total_price)},
+    )
     return _order_to_response(db, order)
 
 
@@ -402,6 +835,7 @@ def update_order_status(
         raise AppException("Order is already finalized", status_code=400)
 
     order.status = new_status
+    restored_deal: Deal | None = None
 
     # Restore stock on cancellation
     if new_status == OrderStatus.CANCELLED and order.deal_id:
@@ -415,6 +849,7 @@ def update_order_status(
             if deal.status == DealStatus.SOLD_OUT and deal.expiry_date >= local_today("UTC"):
                 deal.status = DealStatus.ACTIVE
                 deal.deactivation_reason = None
+            restored_deal = deal
 
     create_notification(
         db,
@@ -427,6 +862,16 @@ def update_order_status(
     )
     db.commit()
     db.refresh(order)
+
+    if restored_deal:
+        realtime_hub.broadcast_marketplace(
+            "deal_stock_changed",
+            {
+                "deal_id": restored_deal.id,
+                "available_quantity": str(restored_deal.available_quantity),
+                "status": restored_deal.status.value,
+            },
+        )
     return _order_to_response(db, order)
 
 

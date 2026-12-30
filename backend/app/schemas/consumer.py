@@ -102,7 +102,15 @@ class ConsumerAnalyticsResponse(BaseModel):
     total_tracked: int
     consumed_before_expiry: int
     expired_count: int
+    active_expiring_soon: int = 0
     estimated_wastage: Decimal
+    money_saved_on_deals: Decimal = Decimal("0.00")
+    discounted_orders_count: int = 0
+    total_discount_spend: Decimal = Decimal("0.00")
+    estimated_value_consumed: Decimal = Decimal("0.00")
+    waste_reduction_rate_pct: Decimal = Decimal("0.00")
+    date_from: date | None = None
+    date_to: date | None = None
     monthly_trends: list[MonthlyTrendPoint]
     category_distribution: list[CategoryCountPoint]
 

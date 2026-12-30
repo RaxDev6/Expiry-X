@@ -26,6 +26,7 @@ class User(TimestampMixin, Base):
     )
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     auth_provider: Mapped[str] = mapped_column(String(32), default="email", nullable=False)
+    firebase_uid: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
     google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True, index=True)
     display_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -45,6 +46,39 @@ class User(TimestampMixin, Base):
     )
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
+    )
+    profiles: Mapped[list["UserProfile"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", order_by="UserProfile.created_at.asc()"
+    )
+
+
+class UserProfile(TimestampMixin, Base):
+    """Multi-profile record: one Google/Firebase User identity can own multiple ExpiryX profiles."""
+
+    __tablename__ = "user_profiles"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[UserRole] = mapped_column(Enum(UserRole, native_enum=False), nullable=False, index=True)
+    profile_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    registration_complete: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    preferences_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Seller-specific fields (null for consumer profiles)
+    business_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    owner_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    business_category: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    business_address: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    user: Mapped["User"] = relationship(back_populates="profiles")
+
+    __table_args__ = (
+        Index("ix_user_profiles_user_role", "user_id", "role"),
     )
 
 
@@ -139,6 +173,9 @@ class RefreshToken(TimestampMixin, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     replaced_by_jti: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    active_profile_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("user_profiles.id", ondelete="SET NULL"), nullable=True
+    )
 
     user: Mapped["User"] = relationship(back_populates="refresh_tokens")
 

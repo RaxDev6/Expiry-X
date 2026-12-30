@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     firebase_credentials_path: str = ""
     firebase_project_id: str = ""
     fcm_credentials_path: str = ""
+    firebase_credentials_path: str = ""
+    firebase_project_id: str = ""
     google_client_id: str = ""
 
     smtp_host: str = ""
@@ -56,7 +58,9 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         origins = [item.strip() for item in self.cors_origins.split(",") if item.strip()]
-        return origins or ["*"]
+        if self.is_production:
+            return [o for o in origins if o != "*"]
+        return origins or ["http://localhost:3000"]
 
     @property
     def upload_path(self) -> Path:

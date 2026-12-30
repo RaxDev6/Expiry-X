@@ -29,6 +29,7 @@ import java.time.temporal.ChronoUnit
 @Composable
 fun SellerDashboardScreen(
     onOpenAnalytics: () -> Unit,
+    onOpenIntelligence: () -> Unit = {},
     onOpenOrders: () -> Unit,
     onAddInventory: () -> Unit,
     onScanInventory: () -> Unit = {},
@@ -38,14 +39,17 @@ fun SellerDashboardScreen(
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { viewModel.loadDashboard() }
+    LaunchedEffect(Unit) {
+        viewModel.startRealtimeSync()
+        viewModel.loadDashboard()
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(state.dashboard?.businessName ?: "Seller Dashboard") },
                 actions = {
-                    IconButton(onClick = onScanInventory) { Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan inventory") }
+                    IconButton(onClick = onOpenIntelligence) { Icon(Icons.Outlined.AutoAwesome, contentDescription = "Intelligence") }
                     IconButton(onClick = onOpenOrders) { Icon(Icons.Outlined.ReceiptLong, contentDescription = "Orders") }
                     IconButton(onClick = onOpenAnalytics) { Icon(Icons.Outlined.Analytics, contentDescription = "Analytics") }
                 }
@@ -501,6 +505,7 @@ fun AddBatchScreen(
     var quantity by remember { mutableStateOf("") }
     var purchasePrice by remember { mutableStateOf("") }
     var sellingPrice by remember { mutableStateOf("") }
+    var minSellingPrice by remember { mutableStateOf("") }
     var err by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(state.actionCompleted) {
@@ -534,6 +539,7 @@ fun AddBatchScreen(
             ExpiryXTextField(quantity, { quantity = it }, "Quantity *", keyboardType = KeyboardType.Decimal)
             ExpiryXTextField(purchasePrice, { purchasePrice = it }, "Purchase price *", keyboardType = KeyboardType.Decimal)
             ExpiryXTextField(sellingPrice, { sellingPrice = it }, "Selling price *", keyboardType = KeyboardType.Decimal)
+            ExpiryXTextField(minSellingPrice, { minSellingPrice = it }, "Minimum selling price floor (optional)", keyboardType = KeyboardType.Decimal)
             (err ?: state.error)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             ExpiryXPrimaryButton(
                 text = "Save batch",
@@ -555,7 +561,8 @@ fun AddBatchScreen(
                                     expiryDate = expiryDate.trim(),
                                     quantity = quantity.trim(),
                                     purchasePrice = purchasePrice.trim(),
-                                    sellingPrice = sellingPrice.trim()
+                                    sellingPrice = sellingPrice.trim(),
+                                    minimumSellingPrice = minSellingPrice.ifBlank { null }
                                 )
                             )
                         }
@@ -721,7 +728,18 @@ fun CreateDealScreen(
     var discountPct by remember { mutableStateOf("25") }
     var qty by remember { mutableStateOf("1") }
     var daysValid by remember { mutableStateOf("3") }
+    var appliedRec by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(batchId) { viewModel.loadBatchRecommendation(batchId) }
+    LaunchedEffect(state.batchRecommendation) {
+        val rec = state.batchRecommendation
+        if (rec != null && !appliedRec && rec.canPublishDeal) {
+            discountPct = rec.suggestedDiscountPct
+            qty = rec.quantity
+            appliedRec = true
+        }
+    }
 
     LaunchedEffect(state.actionCompleted) {
         if (state.actionCompleted) {
@@ -739,11 +757,34 @@ fun CreateDealScreen(
         }
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(Spacing.screenHorizontal),
+            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(Spacing.screenHorizontal),
             verticalArrangement = Arrangement.spacedBy(Spacing.md)
         ) {
+            state.batchRecommendation?.let { rec ->
+                ExpiryXCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text("Smart discount suggestion", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Spacer(Modifier.height(Spacing.xs))
+                    if (rec.canPublishDeal) {
+                        DetailRow("Suggested", "${rec.suggestedDiscountPct}% ($${rec.suggestedPrice})")
+                        DetailRow("Range", "${rec.recommendedDiscountMin}% – ${rec.recommendedDiscountMax}%")
+                        DetailRow("Floor price", "$${rec.minimumPriceFloor}")
+                        rec.rationale.forEach { r ->
+                            Text("• $r", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        Text(
+                            rec.safetyBlockedReason ?: "This batch cannot be discounted or sold.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
             Text(
-                "Final discounted price is automatically calculated and validated by the server. Expired batches cannot be published.",
+                "You retain full control over final pricing. Server validates safety, floor, and stock.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -787,7 +828,12 @@ fun SellerAnalyticsScreen(
     viewModel: SellerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { viewModel.loadAnalytics() }
+    var rangeDays by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(rangeDays) {
+        val start = rangeDays?.let { java.time.LocalDate.now().minusDays(it.toLong()).toString() }
+        viewModel.loadAnalytics(startDate = start)
+    }
 
     Scaffold(
         topBar = {
@@ -804,17 +850,50 @@ fun SellerAnalyticsScreen(
                 modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(Spacing.screenHorizontal),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                    MetricTile("Valuation", "$${a.inventoryValuation}", Modifier.weight(1f))
-                    MetricTile("Sales", "$${a.monthlySalesTotal}", Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    listOf(30 to "30 days", 90 to "90 days", null to "All time").forEach { (days, label) ->
+                        FilterChip(
+                            selected = rangeDays == days,
+                            onClick = { rangeDays = days },
+                            label = { Text(label) }
+                        )
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                    MetricTile("Units sold", a.productsSold, Modifier.weight(1f))
-                    MetricTile("Est. wastage", "$${a.estimatedWastage}", Modifier.weight(1f), accentColor = MaterialTheme.colorScheme.error)
+                    MetricTile("Inventory value", "$${a.inventoryValuation}", Modifier.weight(1f))
+                    MetricTile("Losses prevented", "$${a.estimatedLossesPrevented}", Modifier.weight(1f), accentColor = MaterialTheme.colorScheme.primary)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    MetricTile("Near-expiry value", "$${a.approachingExpiryValue}", Modifier.weight(1f))
+                    MetricTile("Expired value", "$${a.expiredStockValue}", Modifier.weight(1f), accentColor = if (a.expiredStockValue != "0.00") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    MetricTile("Discount sold", a.discountUnitsSold, Modifier.weight(1f))
+                    MetricTile("Sales", "$${a.monthlySalesTotal}", Modifier.weight(1f))
+                }
+                ExpiryXCard {
+                    Text("Discount performance", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(Spacing.xs))
+                    DetailRow("Discount revenue", "$${a.discountRevenue}")
+                    DetailRow("Orders / Views / Saves", "${a.discountOrdersCount} / ${a.totalDealViews} / ${a.totalDealSaves}")
+                    DetailRow("Conversion rate", "${a.discountConversionRatePct}%")
+                    DetailRow("Active offers", a.activeDealsCount.toString())
+                    DetailRow("Est. total wastage", "$${a.estimatedWastage}")
+                }
+                if (a.monthlySales.isNotEmpty()) {
+                    ExpiryXCard {
+                        Text("Monthly inventory & sales trend", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(Spacing.sm))
+                        SimpleBarChart(
+                            items = a.monthlySales.map {
+                                ChartBarItem(it.month, it.salesRevenue.toFloatOrNull() ?: 0f)
+                            }
+                        )
+                    }
                 }
                 if (a.categoryInventory.isNotEmpty()) {
                     ExpiryXCard {
-                        Text("Category inventory value", style = MaterialTheme.typography.titleMedium)
+                        Text("Category stock value", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(Spacing.sm))
                         SimpleBarChart(
                             items = a.categoryInventory.map {

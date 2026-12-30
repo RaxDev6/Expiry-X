@@ -122,6 +122,15 @@ class SellerRepository @Inject constructor(
     suspend fun updateOrderStatus(orderId: String, status: String): NetworkResult<OrderDto> =
         safeApiCall { api.updateOrderStatus(orderId, OrderStatusUpdateRequest(status)) }
 
-    suspend fun getAnalytics(): NetworkResult<SellerAnalyticsDto> =
-        safeApiCall { api.getSellerAnalytics() }
+    suspend fun getAnalytics(startDate: String? = null, endDate: String? = null): NetworkResult<SellerAnalyticsDto> =
+        safeApiCall { api.getSellerAnalytics(startDate, endDate) }
+
+    suspend fun getIntelligenceDashboard(): NetworkResult<SellerIntelligenceDashboardDto> =
+        safeApiCall { api.getSellerIntelligenceDashboard() }
+
+    suspend fun getRecommendations(): NetworkResult<List<DiscountRecommendationDto>> =
+        safeApiCall { api.getSellerRecommendations() }
+
+    suspend fun getBatchRecommendation(batchId: String): NetworkResult<DiscountRecommendationDto> =
+        safeApiCall { api.getBatchRecommendation(batchId) }
 }

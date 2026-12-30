@@ -578,12 +578,17 @@ fun ConsumerAnalyticsScreen(
     viewModel: ConsumerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { viewModel.loadAnalytics() }
+    var rangeDays by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(rangeDays) {
+        val start = rangeDays?.let { java.time.LocalDate.now().minusDays(it.toLong()).toString() }
+        viewModel.loadAnalytics(startDate = start)
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Analytics") },
+                title = { Text("Consumer analytics") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
@@ -604,13 +609,44 @@ fun ConsumerAnalyticsScreen(
                     .padding(Spacing.screenHorizontal),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md)
             ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    listOf(30 to "30 days", 90 to "90 days", null to "All time").forEach { (days, label) ->
+                        FilterChip(
+                            selected = rangeDays == days,
+                            onClick = { rangeDays = days },
+                            label = { Text(label) }
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
                     MetricTile("Tracked", analytics.totalTracked.toString(), Modifier.weight(1f))
                     MetricTile("Consumed", analytics.consumedBeforeExpiry.toString(), Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                    MetricTile("Expired", analytics.expiredCount.toString(), Modifier.weight(1f), accentColor = MaterialTheme.colorScheme.error)
+                    MetricTile("Money saved", "$${analytics.moneySavedOnDeals}", Modifier.weight(1f), accentColor = MaterialTheme.colorScheme.primary)
+                    MetricTile("Expired", analytics.expiredCount.toString(), Modifier.weight(1f), accentColor = if (analytics.expiredCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
                     MetricTile("Est. wastage", "$${analytics.estimatedWastage}", Modifier.weight(1f))
+                    MetricTile("Expiring soon", analytics.activeExpiringSoon.toString(), Modifier.weight(1f))
+                }
+                ExpiryXCard {
+                    val rate = (analytics.wasteReductionRatePct.toFloatOrNull() ?: 0f).coerceIn(0f, 100f)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Waste-reduction progress", style = MaterialTheme.typography.titleMedium)
+                        Text("${analytics.wasteReductionRatePct}%", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.height(Spacing.sm))
+                    LinearProgressIndicator(
+                        progress = { rate / 100f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(Spacing.xs))
+                    Text(
+                        "${analytics.discountedOrdersCount} discounted reservation(s) · $${analytics.estimatedValueConsumed} consumed before expiry",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 if (analytics.categoryDistribution.isNotEmpty()) {
                     ExpiryXCard {

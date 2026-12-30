@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Query
+from datetime import date
+
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -36,10 +38,12 @@ def get_expiry_buckets(
 
 @router.get("/seller/analytics", response_model=SellerAnalyticsResponse)
 def get_analytics(
+    start_date: date | None = None,
+    end_date: date | None = None,
     user: User = Depends(require_seller),
     db: Session = Depends(get_db),
 ) -> SellerAnalyticsResponse:
-    return seller_service.get_analytics(db, user)
+    return seller_service.get_analytics(db, user, start_date=start_date, end_date=end_date)
 
 
 @router.get("/seller/barcode/{barcode}", response_model=SellerBarcodeLookupResponse)

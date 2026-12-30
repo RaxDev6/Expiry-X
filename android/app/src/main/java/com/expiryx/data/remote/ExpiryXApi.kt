@@ -21,6 +21,27 @@ interface ExpiryXApi {
     @POST("auth/role")
     suspend fun selectRole(@Body body: SelectRoleRequest): AuthTokenResponse
 
+    @GET("auth/state")
+    suspend fun getAuthState(): AuthStateResponse
+
+    @GET("profiles")
+    suspend fun getProfiles(): List<UserProfileDto>
+
+    @POST("profiles")
+    suspend fun createProfile(@Body body: ProfileCreateRequest): AuthTokenResponse
+
+    @PUT("profiles/{id}")
+    suspend fun updateMultiProfile(
+        @Path("id") id: String,
+        @Body body: ProfileUpdateMultiRequest
+    ): UserProfileDto
+
+    @POST("profiles/{id}/switch")
+    suspend fun switchProfile(@Path("id") id: String): AuthTokenResponse
+
+    @DELETE("profiles/{id}")
+    suspend fun deleteProfile(@Path("id") id: String): MessageResponse
+
     @POST("auth/refresh")
     suspend fun refresh(@Body body: RefreshTokenRequest): AuthTokenResponse
 
@@ -90,7 +111,10 @@ interface ExpiryXApi {
     ): ConsumerDuplicateCheckDto
 
     @GET("consumer/analytics")
-    suspend fun getConsumerAnalytics(): ConsumerAnalyticsDto
+    suspend fun getConsumerAnalytics(
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null
+    ): ConsumerAnalyticsDto
 
     @GET("consumer/favorites")
     suspend fun getFavorites(): List<DealDto>
@@ -103,14 +127,53 @@ interface ExpiryXApi {
     suspend fun discoverDeals(
         @Query("search") search: String? = null,
         @Query("category_id") categoryId: String? = null,
+        @Query("seller_user_id") sellerUserId: String? = null,
         @Query("min_price") minPrice: String? = null,
         @Query("max_price") maxPrice: String? = null,
+        @Query("max_distance_km") maxDistanceKm: Double? = null,
         @Query("sort_by") sortBy: String = "discount",
         @Query("lat") lat: Double? = null,
         @Query("lon") lon: Double? = null,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 30
     ): PaginatedResponse<DealDto>
+
+    @GET("marketplace/shops")
+    suspend fun getNearbyShops(
+        @Query("lat") lat: Double? = null,
+        @Query("lon") lon: Double? = null,
+        @Query("radius_km") radiusKm: Double? = null,
+        @Query("search") search: String? = null
+    ): List<NearbyShopDto>
+
+    @GET("marketplace/shops/{sellerUserId}/deals")
+    suspend fun getShopDeals(
+        @Path("sellerUserId") sellerUserId: String,
+        @Query("lat") lat: Double? = null,
+        @Query("lon") lon: Double? = null
+    ): PaginatedResponse<DealDto>
+
+    @GET("consumer/recommendations")
+    suspend fun getConsumerRecommendations(
+        @Query("lat") lat: Double? = null,
+        @Query("lon") lon: Double? = null,
+        @Query("radius_km") radiusKm: Double? = null
+    ): PersonalizedDealsDto
+
+    @GET("consumer/preferences")
+    suspend fun getConsumerPreferences(): ConsumerPreferenceDto
+
+    @PUT("consumer/preferences")
+    suspend fun updateConsumerPreferences(@Body body: ConsumerPreferenceDto): ConsumerPreferenceDto
+
+    @GET("consumer/recently-viewed")
+    suspend fun getRecentlyViewed(
+        @Query("lat") lat: Double? = null,
+        @Query("lon") lon: Double? = null
+    ): List<DealDto>
+
+    @POST("consumer/recently-viewed/{dealId}")
+    suspend fun trackRecentlyViewed(@Path("dealId") dealId: String): MessageResponse
 
     @GET("deals/{id}")
     suspend fun getDealDetail(
@@ -216,7 +279,19 @@ interface ExpiryXApi {
     suspend fun cleanupExpiredDeals(): DealCleanupResponseDto
 
     @GET("seller/analytics")
-    suspend fun getSellerAnalytics(): SellerAnalyticsDto
+    suspend fun getSellerAnalytics(
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null
+    ): SellerAnalyticsDto
+
+    @GET("seller/intelligence/dashboard")
+    suspend fun getSellerIntelligenceDashboard(): SellerIntelligenceDashboardDto
+
+    @GET("seller/intelligence/recommendations")
+    suspend fun getSellerRecommendations(): List<DiscountRecommendationDto>
+
+    @GET("seller/intelligence/batches/{batchId}/recommendation")
+    suspend fun getBatchRecommendation(@Path("batchId") batchId: String): DiscountRecommendationDto
 
     // Notifications
     @GET("notifications")
@@ -270,4 +345,20 @@ interface ExpiryXApi {
         @Path("id") id: String,
         @Body body: AdminReportUpdateRequest
     ): ProductReportDto
+
+    // Privacy & Account Management
+    @GET("account/export")
+    suspend fun exportMyData(): Map<String, Any>
+
+    @HTTP(method = "DELETE", path = "account", hasBody = true)
+    suspend fun deleteAccount(@Body body: Map<String, String>): MessageResponse
+
+    @GET("account/sessions")
+    suspend fun getActiveSessions(): List<Map<String, String>>
+
+    @DELETE("account/sessions/{id}")
+    suspend fun revokeSession(@Path("id") id: String): MessageResponse
+
+    @POST("account/sessions/revoke-all")
+    suspend fun revokeAllSessions(): MessageResponse
 }

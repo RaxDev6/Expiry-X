@@ -25,6 +25,7 @@ data class SessionState(
     val emailVerified: Boolean = false,
     val roleSelected: Boolean = true,
     val setupComplete: Boolean = true,
+    val activeProfileId: String? = null,
     val onboardingSeen: Boolean = false
 ) {
     val isAuthenticated: Boolean get() = !accessToken.isNullOrBlank() && !role.isNullOrBlank()
@@ -45,6 +46,7 @@ class SessionManager @Inject constructor(
         val EMAIL_VERIFIED = booleanPreferencesKey("email_verified")
         val ROLE_SELECTED = booleanPreferencesKey("role_selected")
         val SETUP_COMPLETE = booleanPreferencesKey("setup_complete")
+        val ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
         val ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
@@ -60,6 +62,7 @@ class SessionManager @Inject constructor(
             emailVerified = prefs[Keys.EMAIL_VERIFIED] ?: false,
             roleSelected = prefs[Keys.ROLE_SELECTED] ?: true,
             setupComplete = prefs[Keys.SETUP_COMPLETE] ?: true,
+            activeProfileId = prefs[Keys.ACTIVE_PROFILE_ID],
             onboardingSeen = prefs[Keys.ONBOARDING_SEEN] ?: false
         )
     }
@@ -85,7 +88,8 @@ class SessionManager @Inject constructor(
         displayName: String,
         emailVerified: Boolean,
         roleSelected: Boolean = true,
-        setupComplete: Boolean = true
+        setupComplete: Boolean = true,
+        activeProfileId: String? = null
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.ACCESS_TOKEN] = accessToken
@@ -97,6 +101,9 @@ class SessionManager @Inject constructor(
             prefs[Keys.EMAIL_VERIFIED] = emailVerified
             prefs[Keys.ROLE_SELECTED] = roleSelected
             prefs[Keys.SETUP_COMPLETE] = setupComplete
+            if (activeProfileId != null) {
+                prefs[Keys.ACTIVE_PROFILE_ID] = activeProfileId
+            }
         }
     }
 
@@ -136,6 +143,7 @@ class SessionManager @Inject constructor(
             prefs.remove(Keys.EMAIL_VERIFIED)
             prefs.remove(Keys.ROLE_SELECTED)
             prefs.remove(Keys.SETUP_COMPLETE)
+            prefs.remove(Keys.ACTIVE_PROFILE_ID)
         }
     }
 }

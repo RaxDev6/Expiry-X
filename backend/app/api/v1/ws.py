@@ -1,99 +1,116 @@
-"""Authenticated WebSocket stream and REST catch-up endpoint for real-time sync."""
-from datetime import datetime
-import json
-
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, status
 import jwt
-from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
-from app.core.database import SessionLocal, get_db
-from app.core.permissions import get_current_user
-from app.core.realtime import hub
+from app.core.database import SessionLocal
 from app.core.security import decode_token
-from app.models.enums import AccountStatus
-from app.models.sync import SyncOutboxEvent
+from app.core.websocket import realtime_hub
+from app.models.enums import AccountStatus, UserRole
 from app.models.user import User
 
-router = APIRouter(tags=["Realtime Sync"])
+router = APIRouter(prefix="/ws", tags=["Realtime WebSockets"])
 
 
-@router.websocket("/ws")
-async def websocket_sync_endpoint(
+@router.websocket("/marketplace")
+async def marketplace_ws(websocket: WebSocket) -> None:
+    """Real-time feed for deal creation, stock changes, and deactivations."""
+    await realtime_hub.connect_marketplace(websocket)
+    try:
+        await websocket.send_json({"event": "connected", "channel": "marketplace"})
+        while True:
+            msg = await websocket.receive_text()
+            if msg.strip().lower() == "ping":
+                await websocket.send_json({"event": "pong"})
+    except WebSocketDisconnect:
+        realtime_hub.disconnect_marketplace(websocket)
+    except Exception:
+        realtime_hub.disconnect_marketplace(websocket)
+
+
+@router.websocket("/consumer")
+async def consumer_ws(
     websocket: WebSocket,
     token: str | None = Query(default=None),
 ) -> None:
+    """Authenticated consumer channel for real-time product, deal, and notification sync."""
     if not token:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Missing token")
+        await websocket.close(code=4401)
         return
-
     try:
         payload = decode_token(token, expected_type="access")
         user_id = payload.get("sub")
         if not user_id:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
+            await websocket.close(code=4401)
             return
     except jwt.InvalidTokenError:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid or expired token")
+        await websocket.close(code=4401)
         return
 
     db = SessionLocal()
     try:
         user = db.get(User, user_id)
-        if user is None or user.status not in (AccountStatus.ACTIVE, AccountStatus.PENDING_VERIFICATION):
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Account unavailable")
+        if (
+            user is None
+            or user.role != UserRole.CONSUMER
+            or user.status in (AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED)
+        ):
+            await websocket.close(code=4403)
             return
-        role = user.role.value
     finally:
         db.close()
 
-    await hub.connect(websocket, user_id=user_id, role=role)
+    await realtime_hub.connect_user(user_id, websocket)
     try:
-        await websocket.send_json({
-            "event_type": "connection.ready",
-            "user_id": user_id,
-            "role": role,
-        })
+        await websocket.send_json({"event": "connected", "channel": "consumer"})
         while True:
             msg = await websocket.receive_text()
-            if msg == "ping":
-                await websocket.send_json({"event_type": "pong"})
+            if msg.strip().lower() == "ping":
+                await websocket.send_json({"event": "pong"})
     except WebSocketDisconnect:
-        pass
+        realtime_hub.disconnect_user(user_id, websocket)
+    except Exception:
+        realtime_hub.disconnect_user(user_id, websocket)
+
+
+@router.websocket("/seller")
+async def seller_ws(
+    websocket: WebSocket,
+    token: str | None = Query(default=None),
+) -> None:
+    """Authenticated seller channel for orders, alerts, and intelligence refreshes."""
+    if not token:
+        await websocket.close(code=4401)
+        return
+    try:
+        payload = decode_token(token, expected_type="access")
+        user_id = payload.get("sub")
+        if not user_id:
+            await websocket.close(code=4401)
+            return
+    except jwt.InvalidTokenError:
+        await websocket.close(code=4401)
+        return
+
+    db = SessionLocal()
+    try:
+        user = db.get(User, user_id)
+        if (
+            user is None
+            or user.role != UserRole.SELLER
+            or user.status in (AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED)
+        ):
+            await websocket.close(code=4403)
+            return
     finally:
-        await hub.disconnect(websocket, user_id=user_id, role=role)
+        db.close()
 
-
-@router.get("/sync/events")
-def get_sync_events_since(
-    since: datetime | None = Query(default=None, description="ISO-8601 UTC timestamp"),
-    limit: int = Query(default=100, ge=1, le=200),
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> dict:
-    """Catch-up endpoint for reconnecting offline clients (authorized events only)."""
-    auth_filter = or_(
-        and_(SyncOutboxEvent.scope == "user", SyncOutboxEvent.target_user_id == user.id),
-        and_(SyncOutboxEvent.scope == "role", SyncOutboxEvent.target_role == user.role.value),
-        SyncOutboxEvent.scope == "broadcast",
-    )
-    stmt = select(SyncOutboxEvent).where(auth_filter)
-    if since is not None:
-        stmt = stmt.where(SyncOutboxEvent.created_at > since)
-    stmt = stmt.order_by(SyncOutboxEvent.created_at.asc()).limit(limit)
-    rows = db.scalars(stmt).all()
-
-    return {
-        "events": [
-            {
-                "event_id": ev.id,
-                "event_type": ev.event_type,
-                "entity_type": ev.entity_type,
-                "entity_id": ev.entity_id,
-                "scope": ev.scope,
-                "timestamp": ev.created_at.isoformat(),
-                "payload": json.loads(ev.payload_json) if ev.payload_json else {},
-            }
-            for ev in rows
-        ]
-    }
+    await realtime_hub.connect_user(user_id, websocket)
+    try:
+        await websocket.send_json({"event": "connected", "channel": "seller"})
+        while True:
+            msg = await websocket.receive_text()
+            if msg.strip().lower() == "ping":
+                await websocket.send_json({"event": "pong"})
+    except WebSocketDisconnect:
+        realtime_hub.disconnect_user(user_id, websocket)
+    except Exception:
+        realtime_hub.disconnect_user(user_id, websocket)

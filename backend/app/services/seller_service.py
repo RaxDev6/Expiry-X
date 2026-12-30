@@ -1,25 +1,27 @@
 """Seller dashboard, batch-based inventory, expiry buckets, deals, and analytics service."""
 from collections import defaultdict
-import csv
-from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
-import io
+from datetime import date
+from decimal import Decimal
 import math
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException, ConflictException, ForbiddenException, NotFoundException
-from app.models.catalog import Product, ProductCategory
+from app.core.websocket import realtime_hub
+from app.models.catalog import ProductCategory
+from app.models.consumer import ConsumerPreference, Favorite
 from app.models.enums import (
     BatchEventType,
     DealStatus,
     ExpiryStatus,
+    NotificationType,
+    OrderStatus,
     StockStatus,
     VerificationStatus,
 )
-from app.models.seller import Deal, Inventory, InventoryActivityLog, InventoryBatch
-from app.models.system import AppConfig, Notification
+from app.models.seller import Deal, Inventory, InventoryActivityLog, InventoryBatch, Order
+from app.models.system import AppConfig
 from app.models.user import SellerProfile, User
 from app.schemas.common import CategoryResponse, PaginatedResponse
 from app.schemas.seller import (
@@ -46,6 +48,14 @@ from app.schemas.seller import (
     SellerMonthlySalePoint,
     SellerSummaryResponse,
 )
+from app.services.intelligence_service import (
+    build_discount_recommendation,
+    check_batch_sale_safety,
+    classify_risk_level,
+    get_policy_for_category,
+    load_policy_map,
+)
+from app.services.notification_service import create_notification, get_or_create_preferences
 from app.utils.expiry import (
     calculate_discounted_price,
     compute_expiry_status,
@@ -108,6 +118,7 @@ def _batch_to_response(batch: InventoryBatch, tz_name: str) -> InventoryBatchRes
         removed_quantity=batch.removed_quantity,
         purchase_price=batch.purchase_price,
         selling_price=batch.selling_price,
+        minimum_selling_price=batch.minimum_selling_price,
         stock_status=effective_status,
         days_until_expiry=days_until_expiry(batch.expiry_date, today),
         expiry_status=compute_expiry_status(batch.expiry_date, today),
@@ -146,14 +157,29 @@ def _sync_deals_for_batch(db: Session, batch: InventoryBatch, today) -> None:
         select(Deal).where(Deal.batch_id == batch.id, Deal.status == DealStatus.ACTIVE)
     ).all()
     now = utc_now()
+    policy_map = load_policy_map(db)
     for deal in deals:
-        if batch.expiry_date < today or batch.stock_status in (StockStatus.EXPIRED, StockStatus.REMOVED):
-            deal.status = DealStatus.EXPIRED
-            deal.deactivation_reason = "Underlying batch expired or was removed"
-        elif batch.quantity <= 0:
-            deal.available_quantity = Decimal("0")
-            deal.status = DealStatus.SOLD_OUT
-            deal.deactivation_reason = "Batch quantity reached zero"
+        deal.expiry_date = batch.expiry_date
+        policy = get_policy_for_category(policy_map, deal.category_id)
+        safe, safety_reason = check_batch_sale_safety(batch, today, policy)
+        if not safe:
+            if batch.quantity <= 0:
+                deal.available_quantity = Decimal("0")
+                deal.status = DealStatus.SOLD_OUT
+                deal.deactivation_reason = "Batch quantity reached zero"
+            else:
+                deal.status = DealStatus.EXPIRED
+                deal.deactivation_reason = safety_reason or "Underlying batch expired or was removed"
+            realtime_hub.broadcast_marketplace(
+                "deal_deactivated",
+                {"deal_id": deal.id, "status": deal.status.value, "reason": deal.deactivation_reason},
+            )
+            _notify_favoriters_of_deal_change(
+                db,
+                deal,
+                title=f"Saved offer ended: {deal.title}",
+                body=f"This saved offer is no longer available ({deal.deactivation_reason}).",
+            )
         else:
             if deal.available_quantity > batch.quantity:
                 deal.available_quantity = batch.quantity
@@ -161,6 +187,78 @@ def _sync_deals_for_batch(db: Session, batch: InventoryBatch, today) -> None:
             if valid_until and valid_until <= now:
                 deal.status = DealStatus.EXPIRED
                 deal.deactivation_reason = "Listing validity ended"
+                realtime_hub.broadcast_marketplace(
+                    "deal_deactivated",
+                    {"deal_id": deal.id, "status": deal.status.value},
+                )
+            else:
+                realtime_hub.broadcast_marketplace(
+                    "deal_stock_changed",
+                    {
+                        "deal_id": deal.id,
+                        "available_quantity": str(deal.available_quantity),
+                        "expiry_date": deal.expiry_date.isoformat(),
+                        "status": deal.status.value,
+                    },
+                )
+
+
+def _notify_favoriters_of_deal_change(
+    db: Session, deal: Deal, *, title: str, body: str
+) -> None:
+    fav_users = db.scalars(
+        select(Favorite.consumer_user_id).where(Favorite.deal_id == deal.id)
+    ).all()
+    for consumer_id in set(fav_users):
+        pref = get_or_create_preferences(db, consumer_id)
+        if not pref.saved_offer_alerts_enabled:
+            continue
+        create_notification(
+            db,
+            user_id=consumer_id,
+            notification_type=NotificationType.SAVED_OFFER_UPDATE,
+            title=title,
+            body=body,
+            reference_type="deal",
+            reference_id=deal.id,
+        )
+
+
+def _notify_nearby_consumers_of_new_deal(
+    db: Session, seller: User, deal: Deal
+) -> None:
+    """Notify opted-in consumers near the shop without exposing consumer coordinates to seller."""
+    sp = seller.seller_profile
+    if not sp or sp.latitude is None or sp.longitude is None:
+        return
+    consumer_prefs = db.scalars(
+        select(ConsumerPreference).where(
+            ConsumerPreference.manual_latitude.is_not(None),
+            ConsumerPreference.manual_longitude.is_not(None),
+        )
+    ).all()
+    for c_pref in consumer_prefs:
+        n_pref = get_or_create_preferences(db, c_pref.user_id)
+        if not n_pref.nearby_deals_enabled:
+            continue
+        radius = min(n_pref.deal_radius_km or 10.0, c_pref.search_radius_km or 10.0)
+        dist = haversine_km(
+            c_pref.manual_latitude,
+            c_pref.manual_longitude,
+            sp.latitude,
+            sp.longitude,
+        )
+        if dist <= radius:
+            create_notification(
+                db,
+                user_id=c_pref.user_id,
+                notification_type=NotificationType.NEW_NEARBY_DEAL,
+                title=f"{int(deal.discount_percentage)}% off nearby: {deal.title}",
+                body=f"{sp.business_name} ({dist} km away) listed a deal at ${deal.discounted_price}.",
+                reference_type="deal",
+                reference_id=deal.id,
+                dedupe_key=f"nearby_deal:{deal.id}:user:{c_pref.user_id}",
+            )
 
 
 def get_dashboard(db: Session, user: User) -> SellerDashboardResponse:
@@ -273,10 +371,11 @@ def list_inventory(
                 Inventory.barcode.ilike(pattern),
             )
         )
-    all_items = db.scalars(query.order_by(Inventory.created_at.desc())).all()
-    total = len(all_items)
-    start = (page - 1) * page_size
-    page_slice = all_items[start : start + page_size]
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    offset = (page - 1) * page_size
+    page_slice = db.scalars(
+        query.order_by(Inventory.created_at.desc()).offset(offset).limit(page_size)
+    ).all()
     total_pages = max(1, math.ceil(total / page_size)) if page_size > 0 else 1
     return PaginatedResponse(
         items=[_inventory_to_response(i, user.timezone) for i in page_slice],
@@ -544,6 +643,7 @@ def create_batch(
         quantity=payload.quantity,
         purchase_price=payload.purchase_price,
         selling_price=payload.selling_price,
+        minimum_selling_price=payload.minimum_selling_price,
     )
     batch.stock_status = _recompute_batch_status(batch, today, inv.low_stock_threshold)
     db.add(batch)
@@ -598,6 +698,8 @@ def update_batch(
         batch.purchase_price = payload.purchase_price
     if payload.selling_price is not None:
         batch.selling_price = payload.selling_price
+    if payload.minimum_selling_price is not None:
+        batch.minimum_selling_price = payload.minimum_selling_price
     if payload.quantity is not None:
         delta = payload.quantity - batch.quantity
         batch.quantity = payload.quantity
@@ -617,6 +719,11 @@ def update_batch(
     _sync_deals_for_batch(db, batch, today)
     db.commit()
     db.refresh(batch)
+    realtime_hub.broadcast_user(
+        user.id,
+        "intelligence_refreshed",
+        {"batch_id": batch.id, "inventory_id": batch.inventory_id},
+    )
     return _batch_to_response(batch, user.timezone)
 
 
@@ -719,9 +826,18 @@ def get_expiry_buckets(db: Session, user: User) -> SellerExpiryBucketsResponse:
     )
 
 
-def _deal_to_response(deal: Deal, user: User) -> DealResponse:
+def _deal_to_response(deal: Deal, user: User, policy_map: dict | None = None) -> DealResponse:
     today = local_today(user.timezone)
     sp = user.seller_profile
+    days_left = days_until_expiry(deal.expiry_date, today)
+    risk = None
+    if policy_map is not None:
+        policy = get_policy_for_category(policy_map, deal.category_id)
+        risk = classify_risk_level(days_left, policy).value
+    savings = max(
+        Decimal("0.00"),
+        (Decimal(deal.original_price) - Decimal(deal.discounted_price)).quantize(Decimal("0.01")),
+    )
     return DealResponse(
         id=deal.id,
         seller_user_id=deal.seller_user_id,
@@ -742,12 +858,19 @@ def _deal_to_response(deal: Deal, user: User) -> DealResponse:
         discounted_price=deal.discounted_price,
         available_quantity=deal.available_quantity,
         expiry_date=deal.expiry_date,
-        days_until_expiry=days_until_expiry(deal.expiry_date, today),
+        days_until_expiry=days_left,
         valid_from=deal.valid_from,
         valid_until=deal.valid_until,
         fulfillment_type=deal.fulfillment_type,
         status=deal.status,
         deactivation_reason=deal.deactivation_reason,
+        views_count=deal.views_count,
+        saves_count=deal.saves_count,
+        recommended_discount_pct=deal.recommended_discount_pct,
+        seller_latitude=sp.latitude if sp else None,
+        seller_longitude=sp.longitude if sp else None,
+        savings_amount=savings,
+        risk_level=risk,
         created_at=deal.created_at,
     )
 
@@ -762,12 +885,13 @@ def create_deal(db: Session, user: User, payload: DealCreateRequest) -> DealResp
         raise NotFoundException("Batch not found")
 
     today = local_today(user.timezone)
-    if batch.expiry_date < today:
-        raise AppException("Cannot publish a deal for an expired batch", status_code=400)
-    if batch.stock_status in (StockStatus.EXPIRED, StockStatus.REMOVED):
-        raise AppException("Cannot publish a deal for an expired or removed batch", status_code=400)
-    if batch.quantity <= 0:
-        raise AppException("Batch has zero available quantity", status_code=400)
+    policy_map = load_policy_map(db)
+    policy = get_policy_for_category(
+        policy_map, batch.inventory.category_id if batch.inventory else None
+    )
+    safe, safety_reason = check_batch_sale_safety(batch, today, policy)
+    if not safe:
+        raise AppException(safety_reason or "Cannot publish a deal for this batch", status_code=400)
     if payload.available_quantity > batch.quantity:
         raise AppException(
             f"Deal quantity ({payload.available_quantity}) exceeds batch stock ({batch.quantity})",
@@ -787,6 +911,7 @@ def create_deal(db: Session, user: User, payload: DealCreateRequest) -> DealResp
     # Always calculate discounted price server-side from authoritative batch selling_price
     original_price = batch.selling_price
     discounted_price = calculate_discounted_price(original_price, payload.discount_percentage)
+    rec = build_discount_recommendation(batch, today, policy, {}, Decimal("0"), None)
 
     deal = Deal(
         seller_user_id=user.id,
@@ -805,6 +930,7 @@ def create_deal(db: Session, user: User, payload: DealCreateRequest) -> DealResp
         valid_until=valid_until,
         fulfillment_type=payload.fulfillment_type,
         status=DealStatus.ACTIVE,
+        recommended_discount_pct=rec.suggested_discount_pct if rec.can_publish_deal else None,
     )
     db.add(deal)
     db.flush()
@@ -818,9 +944,22 @@ def create_deal(db: Session, user: User, payload: DealCreateRequest) -> DealResp
             note=f"Created {payload.discount_percentage}% off deal for batch {batch.batch_number}",
         )
     )
+    _notify_nearby_consumers_of_new_deal(db, user, deal)
     db.commit()
     db.refresh(deal)
-    return _deal_to_response(deal, user)
+
+    realtime_hub.broadcast_marketplace(
+        "deal_created",
+        {
+            "deal_id": deal.id,
+            "title": deal.title,
+            "seller_user_id": deal.seller_user_id,
+            "discounted_price": str(deal.discounted_price),
+            "discount_percentage": str(deal.discount_percentage),
+            "status": deal.status.value,
+        },
+    )
+    return _deal_to_response(deal, user, policy_map)
 
 
 def list_seller_deals(db: Session, user: User) -> list[DealResponse]:
@@ -849,6 +988,9 @@ def update_deal(
         raise ForbiddenException("This deal was removed by an administrator and cannot be modified")
 
     today = local_today(user.timezone)
+    policy_map = load_policy_map(db)
+    price_changed = False
+    deactivated = False
     if payload.title is not None:
         deal.title = payload.title.strip()
     if payload.description is not None:
@@ -858,6 +1000,7 @@ def update_deal(
         deal.discounted_price = calculate_discounted_price(
             deal.original_price, payload.discount_percentage
         )
+        price_changed = True
     if payload.available_quantity is not None:
         if deal.batch and payload.available_quantity > deal.batch.quantity:
             raise AppException("Available deal quantity exceeds batch stock", status_code=400)
@@ -865,12 +1008,21 @@ def update_deal(
         if payload.available_quantity == 0:
             deal.status = DealStatus.SOLD_OUT
             deal.deactivation_reason = "Quantity reached zero"
+            deactivated = True
     if payload.valid_until is not None:
         deal.valid_until = ensure_utc(payload.valid_until) or deal.valid_until
     if payload.fulfillment_type is not None:
         deal.fulfillment_type = payload.fulfillment_type
     if payload.status is not None:
         if payload.status == DealStatus.ACTIVE:
+            if deal.batch:
+                policy = get_policy_for_category(policy_map, deal.category_id)
+                safe, safety_reason = check_batch_sale_safety(deal.batch, today, policy)
+                if not safe:
+                    raise AppException(
+                        safety_reason or "Cannot reactivate an unsafe or expired deal",
+                        status_code=400,
+                    )
             if deal.expiry_date < today:
                 raise AppException("Cannot reactivate an expired deal", status_code=400)
             if deal.available_quantity <= 0:
@@ -878,24 +1030,79 @@ def update_deal(
             deal.deactivation_reason = None
         elif payload.status == DealStatus.INACTIVE:
             deal.deactivation_reason = "Deactivated by seller"
+            deactivated = True
         deal.status = payload.status
+
+    if deactivated:
+        _notify_favoriters_of_deal_change(
+            db,
+            deal,
+            title=f"Saved offer paused: {deal.title}",
+            body=f"The seller paused or sold out '{deal.title}'.",
+        )
+    elif price_changed:
+        _notify_favoriters_of_deal_change(
+            db,
+            deal,
+            title=f"Price updated: {deal.title}",
+            body=f"Now ${deal.discounted_price} ({deal.discount_percentage}% off).",
+        )
 
     db.commit()
     db.refresh(deal)
-    return _deal_to_response(deal, user)
+
+    realtime_hub.broadcast_marketplace(
+        "deal_deactivated" if deal.status != DealStatus.ACTIVE else "deal_updated",
+        {
+            "deal_id": deal.id,
+            "status": deal.status.value,
+            "discounted_price": str(deal.discounted_price),
+            "available_quantity": str(deal.available_quantity),
+        },
+    )
+    return _deal_to_response(deal, user, policy_map)
 
 
-def get_analytics(db: Session, user: User) -> SellerAnalyticsResponse:
+def get_analytics(
+    db: Session,
+    user: User,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> SellerAnalyticsResponse:
     today = local_today(user.timezone)
     batches = db.scalars(select(InventoryBatch).where(InventoryBatch.seller_user_id == user.id)).all()
     logs = db.scalars(
         select(InventoryActivityLog).where(InventoryActivityLog.seller_user_id == user.id)
     ).all()
     deals = db.scalars(select(Deal).where(Deal.seller_user_id == user.id)).all()
+    orders = db.scalars(
+        select(Order).where(
+            Order.seller_user_id == user.id,
+            Order.status != OrderStatus.CANCELLED,
+        )
+    ).all()
+
+    if start_date or end_date:
+        logs = [
+            lg
+            for lg in logs
+            if (start_date is None or lg.created_at.date() >= start_date)
+            and (end_date is None or lg.created_at.date() <= end_date)
+        ]
+        orders = [
+            o
+            for o in orders
+            if (start_date is None or o.created_at.date() >= start_date)
+            and (end_date is None or o.created_at.date() <= end_date)
+        ]
 
     inv_val = Decimal("0")
     products_sold = Decimal("0")
     expired_units = Decimal("0")
+    expired_stock_value = Decimal("0")
+    approaching_batches = 0
+    approaching_units = Decimal("0")
+    approaching_value = Decimal("0")
     wastage = Decimal("0")
     cat_map: dict[str, dict[str, Decimal]] = defaultdict(
         lambda: {"qty": Decimal("0"), "val": Decimal("0")}
@@ -908,10 +1115,17 @@ def get_analytics(db: Session, user: User) -> SellerAnalyticsResponse:
             inv_val += val
             cat_map[cat_name]["qty"] += b.quantity
             cat_map[cat_name]["val"] += val
+            rem = days_until_expiry(b.expiry_date, today)
+            if 0 <= rem <= 7:
+                approaching_batches += 1
+                approaching_units += b.quantity
+                approaching_value += val
         products_sold += b.sold_quantity
-        if b.expiry_date < today and b.quantity > 0:
+        if b.expiry_date < today and b.quantity > 0 and b.stock_status != StockStatus.REMOVED:
             expired_units += b.quantity
-            wastage += b.quantity * b.purchase_price
+            ev = b.quantity * b.purchase_price
+            expired_stock_value += ev
+            wastage += ev
         wastage += (b.damaged_quantity + b.removed_quantity) * b.purchase_price
 
     monthly: dict[str, dict[str, Decimal]] = defaultdict(
@@ -927,6 +1141,26 @@ def get_analytics(db: Session, user: User) -> SellerAnalyticsResponse:
         elif log.event_type in (BatchEventType.DAMAGED, BatchEventType.REMOVED_EXPIRED):
             monthly[m]["wastage"] += abs(log.revenue_impact)
 
+    # Real discount performance from non-cancelled marketplace orders
+    batch_by_id = {b.id: b for b in batches}
+    discount_units_sold = sum((Decimal(o.quantity) for o in orders), Decimal("0"))
+    discount_revenue = sum((Decimal(o.total_price) for o in orders), Decimal("0"))
+    estimated_losses_prevented = Decimal("0")
+    for o in orders:
+        batch = batch_by_id.get(o.batch_id) if o.batch_id else None
+        if batch:
+            estimated_losses_prevented += Decimal(o.quantity) * Decimal(batch.purchase_price)
+        else:
+            estimated_losses_prevented += Decimal(o.total_price)
+
+    total_deal_views = sum((d.views_count or 0) for d in deals)
+    total_deal_saves = sum((d.saves_count or 0) for d in deals)
+    discount_conv_pct = (
+        (Decimal(len(orders)) / Decimal(total_deal_views) * Decimal("100")).quantize(Decimal("0.01"))
+        if total_deal_views > 0
+        else Decimal("0.00")
+    )
+
     active_deals = [d for d in deals if d.status == DealStatus.ACTIVE and d.expiry_date >= today]
     total_discount_offered = sum(
         ((d.original_price - d.discounted_price) * d.available_quantity for d in active_deals),
@@ -938,9 +1172,22 @@ def get_analytics(db: Session, user: User) -> SellerAnalyticsResponse:
         monthly_sales_total=monthly_sales_total.quantize(Decimal("0.01")),
         products_sold=products_sold,
         expired_inventory_units=expired_units,
+        expired_stock_value=expired_stock_value.quantize(Decimal("0.01")),
         estimated_wastage=wastage.quantize(Decimal("0.01")),
+        approaching_expiry_batches=approaching_batches,
+        approaching_expiry_units=approaching_units,
+        approaching_expiry_value=approaching_value.quantize(Decimal("0.01")),
+        discount_units_sold=discount_units_sold,
+        discount_revenue=discount_revenue.quantize(Decimal("0.01")),
+        discount_orders_count=len(orders),
+        estimated_losses_prevented=estimated_losses_prevented.quantize(Decimal("0.01")),
+        total_deal_views=total_deal_views,
+        total_deal_saves=total_deal_saves,
+        discount_conversion_rate_pct=discount_conv_pct,
         active_deals_count=len(active_deals),
         total_discount_savings_offered=total_discount_offered.quantize(Decimal("0.01")),
+        date_from=start_date,
+        date_to=end_date,
         monthly_sales=[
             SellerMonthlySalePoint(
                 month=m,
@@ -948,7 +1195,7 @@ def get_analytics(db: Session, user: User) -> SellerAnalyticsResponse:
                 units_sold=v["units"],
                 wastage_value=v["wastage"].quantize(Decimal("0.01")),
             )
-            for m, v in sorted(monthly.items())[-6:]
+            for m, v in sorted(monthly.items())[-12:]
         ],
         category_inventory=[
             SellerCategoryValuePoint(

@@ -49,15 +49,25 @@ async def save_validated_upload(
             code="INVALID_FILE_TYPE",
         )
 
-    data = await file.read()
+    max_bytes = settings.max_upload_size_bytes
+    chunks: list[bytes] = []
+    total_size = 0
+    chunk_size = 64 * 1024
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        total_size += len(chunk)
+        if total_size > max_bytes:
+            raise AppException(
+                message=f"File exceeds maximum allowed size of {settings.max_upload_size_mb} MB",
+                status_code=413,
+                code="FILE_TOO_LARGE",
+            )
+        chunks.append(chunk)
+    data = b"".join(chunks)
     if not data:
         raise AppException(message="Uploaded file is empty", status_code=400, code="EMPTY_FILE")
-    if len(data) > settings.max_upload_size_bytes:
-        raise AppException(
-            message=f"File exceeds maximum allowed size of {settings.max_upload_size_mb} MB",
-            status_code=413,
-            code="FILE_TOO_LARGE",
-        )
 
     extension = allowed[content_type]
     if not _matches_signature(data, extension):

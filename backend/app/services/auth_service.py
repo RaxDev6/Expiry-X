@@ -11,8 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.firebase import verify_firebase_id_token
-from app.core.realtime import enqueue_sync_event
+from app.core.firebase_auth import verify_firebase_id_token
 from app.core.exceptions import (
     AppException,
     ConflictException,
@@ -223,6 +222,23 @@ def _is_setup_complete(user: User) -> bool:
 
 
 def _verify_google_id_token(id_token: str) -> dict[str, str | None]:
+    # Primary path: verify Firebase ID token using Firebase Admin SDK
+    try:
+        fb_claims = verify_firebase_id_token(id_token)
+        if fb_claims is not None:
+            return {
+                "firebase_uid": fb_claims["uid"],
+                "sub": fb_claims["uid"],
+                "email": fb_claims["email"],
+                "name": fb_claims["name"],
+                "picture": fb_claims["picture"],
+            }
+    except ValueError as exc:
+        raise UnauthorizedException("Invalid or expired Firebase ID token", code="INVALID_FIREBASE_TOKEN") from exc
+    except Exception as exc:
+        logger.warning("Firebase Admin verification failed, attempting Google tokeninfo fallback: %s", exc)
+
+    # Fallback path for direct Google Sign-In ID tokens (Android Credential Manager / dev)
     try:
         resp = httpx.get(
             "https://oauth2.googleapis.com/tokeninfo",
@@ -251,8 +267,11 @@ def _verify_google_id_token(id_token: str) -> dict[str, str | None]:
     ]
     if allowed_audiences and claims.get("aud") not in allowed_audiences:
         raise UnauthorizedException("Google token audience mismatch", code="GOOGLE_AUDIENCE_MISMATCH")
+    if settings.is_production and not allowed_audiences:
+        raise UnauthorizedException("Google OAuth audience is not configured on the server", code="GOOGLE_NOT_CONFIGURED")
 
     return {
+        "firebase_uid": None,
         "sub": sub,
         "email": email,
         "name": (claims.get("name") or "").strip() or None,
@@ -286,13 +305,20 @@ def login_user(db: Session, payload: LoginRequest) -> AuthTokenResponse:
 
 
 def google_sign_in(db: Session, payload: GoogleAuthRequest) -> AuthTokenResponse:
+    from app.services import profile_service
+
     claims = _verify_google_id_token(payload.id_token)
+    firebase_uid = claims.get("firebase_uid")
     google_sub = claims["sub"]
     email = claims["email"]
     name = claims["name"]
     picture = claims["picture"]
 
-    user = db.scalar(select(User).where(User.google_sub == google_sub))
+    user = None
+    if firebase_uid:
+        user = db.scalar(select(User).where(User.firebase_uid == firebase_uid))
+    if user is None:
+        user = db.scalar(select(User).where(User.google_sub == google_sub))
     if user is None:
         user = db.scalar(select(User).where(User.email == email))
 
@@ -302,6 +328,8 @@ def google_sign_in(db: Session, payload: GoogleAuthRequest) -> AuthTokenResponse
         if user.status == AccountStatus.DEACTIVATED:
             raise ForbiddenException("Your account has been deactivated", code="ACCOUNT_DEACTIVATED")
 
+        if firebase_uid and not user.firebase_uid:
+            user.firebase_uid = firebase_uid
         if not user.google_sub:
             user.google_sub = google_sub
         if not user.email_verified:
@@ -321,6 +349,7 @@ def google_sign_in(db: Session, payload: GoogleAuthRequest) -> AuthTokenResponse
             status=AccountStatus.ACTIVE,
             email_verified=True,
             auth_provider="google",
+            firebase_uid=firebase_uid,
             google_sub=google_sub,
             display_name=name[:120] if name else None,
             avatar_url=picture[:512] if picture else None,
@@ -343,13 +372,20 @@ def google_sign_in(db: Session, payload: GoogleAuthRequest) -> AuthTokenResponse
     db.commit()
     db.refresh(user)
 
+    profiles = profile_service.ensure_legacy_profile_synced(db, user)
+    auth_state, active_profile_id = profile_service.compute_auth_state(user, profiles)
+    from app.schemas.profiles import UserProfileResponse
+
     user_response = UserResponse.model_validate(user)
     return AuthTokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=settings.access_token_expire_minutes * 60,
         user=user_response,
-        needs_role_selection=not user_response.is_setup_complete,
+        needs_role_selection=auth_state in ("role_not_selected", "registration_incomplete"),
+        active_profile_id=active_profile_id,
+        auth_state=auth_state,
+        profiles=[UserProfileResponse.model_validate(p).model_dump() for p in profiles],
     )
 
 
@@ -550,6 +586,8 @@ def refresh_user_tokens(db: Session, raw_refresh_token: str) -> AuthTokenRespons
         raise UnauthorizedException("User not found")
     if user.status == AccountStatus.SUSPENDED:
         raise ForbiddenException("Account has been suspended")
+    if user.status == AccountStatus.DEACTIVATED:
+        raise ForbiddenException("Account has been deactivated")
 
     # Rotate token
     access_token = create_access_token(subject=user.id, role=user.role.value)
