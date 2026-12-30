@@ -3,12 +3,14 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.permissions import require_consumer
+from app.core.realtime import realtime_manager
 from app.models.enums import ConsumerProductOutcome, ExpiryStatus
 from app.models.user import User
 from app.schemas.common import MessageResponse, PaginatedResponse
 from app.schemas.consumer import (
     BarcodeLookupResponse,
     ConsumerAnalyticsResponse,
+    ConsumerCalendarResponse,
     ConsumerDashboardResponse,
     ConsumerProductCreateRequest,
     ConsumerProductResponse,
@@ -114,6 +116,16 @@ def get_analytics(
     return consumer_service.get_analytics(db, user)
 
 
+@router.get("/calendar", response_model=ConsumerCalendarResponse)
+def get_calendar(
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    user: User = Depends(require_consumer),
+    db: Session = Depends(get_db),
+) -> ConsumerCalendarResponse:
+    return consumer_service.get_calendar(db, user, year=year, month=month)
+
+
 @router.get("/favorites", response_model=list[DealResponse])
 def get_favorites(
     user: User = Depends(require_consumer),
@@ -129,4 +141,5 @@ def toggle_favorite(
     db: Session = Depends(get_db),
 ) -> dict:
     is_fav = deal_service.toggle_favorite(db, user, deal_id)
+    realtime_manager.notify_user(user.id, "favorites_changed", deal_id)
     return {"deal_id": deal_id, "is_favorite": is_fav}

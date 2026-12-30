@@ -115,3 +115,19 @@ class BarcodeLookupResponse(BaseModel):
     default_unit: str | None = None
     image_url: str | None = None
     source: str = "internal_catalog"
+
+
+class CalendarDayEntry(BaseModel):
+    date: date
+    total: int
+    expired_count: int
+    expiring_today_count: int
+    expiring_soon_count: int
+    fresh_count: int
+    products: list[ConsumerProductResponse]
+
+
+class ConsumerCalendarResponse(BaseModel):
+    year: int
+    month: int
+    days: list[CalendarDayEntry]

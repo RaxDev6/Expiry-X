@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException, NotFoundException
+from app.core.realtime import realtime_manager
 from app.models.catalog import Product, ProductCategory
 from app.models.consumer import ConsumerProduct
 from app.models.enums import ConsumerProductOutcome, ExpiryStatus
@@ -14,8 +15,10 @@ from app.models.user import User
 from app.schemas.common import CategoryResponse, PaginatedResponse
 from app.schemas.consumer import (
     BarcodeLookupResponse,
+    CalendarDayEntry,
     CategoryCountPoint,
     ConsumerAnalyticsResponse,
+    ConsumerCalendarResponse,
     ConsumerDashboardResponse,
     ConsumerProductCreateRequest,
     ConsumerProductResponse,
@@ -248,6 +251,7 @@ def create_product(
     db.add(item)
     db.commit()
     db.refresh(item)
+    realtime_manager.notify_user(user.id, "products_changed", item.id)
     return _to_response(item, user.timezone)
 
 
@@ -295,6 +299,7 @@ def update_product(
 
     db.commit()
     db.refresh(item)
+    realtime_manager.notify_user(user.id, "products_changed", item.id)
     return _to_response(item, user.timezone)
 
 
@@ -309,6 +314,7 @@ def delete_product(db: Session, user: User, product_id: str) -> None:
         raise NotFoundException("Product not found")
     db.delete(item)
     db.commit()
+    realtime_manager.notify_user(user.id, "products_changed", product_id)
 
 
 def lookup_barcode(db: Session, user: User, barcode_raw: str) -> BarcodeLookupResponse:
@@ -412,3 +418,49 @@ def get_analytics(db: Session, user: User) -> ConsumerAnalyticsResponse:
         monthly_trends=trends[-6:],
         category_distribution=distribution,
     )
+
+
+def get_calendar(
+    db: Session,
+    user: User,
+    year: int,
+    month: int,
+) -> ConsumerCalendarResponse:
+    from datetime import date as dt_date
+    import calendar as cal_mod
+
+    last_day = cal_mod.monthrange(year, month)[1]
+    start_date = dt_date(year, month, 1)
+    end_date = dt_date(year, month, last_day)
+
+    items = db.scalars(
+        select(ConsumerProduct)
+        .where(
+            ConsumerProduct.consumer_user_id == user.id,
+            ConsumerProduct.outcome == ConsumerProductOutcome.ACTIVE,
+            ConsumerProduct.expiry_date >= start_date,
+            ConsumerProduct.expiry_date <= end_date,
+        )
+        .order_by(ConsumerProduct.expiry_date.asc(), ConsumerProduct.name.asc())
+    ).all()
+
+    grouped: dict[dt_date, list[ConsumerProductResponse]] = defaultdict(list)
+    for item in items:
+        grouped[item.expiry_date].append(_to_response(item, user.timezone))
+
+    days: list[CalendarDayEntry] = []
+    for day_date in sorted(grouped.keys()):
+        day_products = grouped[day_date]
+        days.append(
+            CalendarDayEntry(
+                date=day_date,
+                total=len(day_products),
+                expired_count=sum(1 for p in day_products if p.expiry_status == ExpiryStatus.EXPIRED),
+                expiring_today_count=sum(1 for p in day_products if p.expiry_status == ExpiryStatus.EXPIRING_TODAY),
+                expiring_soon_count=sum(1 for p in day_products if p.expiry_status == ExpiryStatus.EXPIRING_SOON),
+                fresh_count=sum(1 for p in day_products if p.expiry_status == ExpiryStatus.FRESH),
+                products=day_products,
+            )
+        )
+
+    return ConsumerCalendarResponse(year=year, month=month, days=days)

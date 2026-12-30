@@ -132,7 +132,7 @@ fun BarcodeScannerScreen(
                     Text(
                         "Align barcode inside the camera view",
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = padding.calculateTopPadding().coerceAtLeast(androidx.compose.ui.unit.Dp(16f)))
+                        modifier = Modifier.padding(horizontal = androidx.compose.ui.unit.Dp(16f), vertical = androidx.compose.ui.unit.Dp(12f))
                     )
                 }
             }

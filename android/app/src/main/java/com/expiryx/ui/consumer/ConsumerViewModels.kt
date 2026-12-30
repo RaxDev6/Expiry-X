@@ -3,6 +3,7 @@ package com.expiryx.ui.consumer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expiryx.core.NetworkResult
+import com.expiryx.data.remote.ConsumerSyncManager
 import com.expiryx.data.remote.dto.*
 import com.expiryx.data.repository.ConsumerRepository
 import com.expiryx.data.repository.DealRepository
@@ -28,11 +29,24 @@ data class ConsumerUiState(
 
 @HiltViewModel
 class ConsumerViewModel @Inject constructor(
-    private val consumerRepository: ConsumerRepository
+    private val consumerRepository: ConsumerRepository,
+    private val syncManager: ConsumerSyncManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ConsumerUiState())
     val uiState: StateFlow<ConsumerUiState> = _uiState.asStateFlow()
+
+    init {
+        syncManager.connectIfNeeded()
+        viewModelScope.launch {
+            syncManager.events.collect { event ->
+                if (event == "products_changed") {
+                    loadDashboard()
+                    loadProducts()
+                }
+            }
+        }
+    }
 
     fun loadDashboard() {
         viewModelScope.launch {
@@ -187,11 +201,23 @@ data class DiscoverUiState(
 
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
-    private val dealRepository: DealRepository
+    private val dealRepository: DealRepository,
+    private val syncManager: ConsumerSyncManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DiscoverUiState())
     val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
+
+    init {
+        syncManager.connectIfNeeded()
+        viewModelScope.launch {
+            syncManager.events.collect { event ->
+                if (event == "favorites_changed") {
+                    loadFavorites()
+                }
+            }
+        }
+    }
 
     fun loadDeals(search: String? = null, sortBy: String = "discount", lat: Double? = null, lon: Double? = null) {
         viewModelScope.launch {

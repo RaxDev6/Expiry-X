@@ -89,3 +89,19 @@ data class BarcodeLookupDto(
     @SerializedName("category_name") val categoryName: String? = null,
     @SerializedName("default_unit") val defaultUnit: String? = null
 )
+
+data class CalendarDayEntryDto(
+    val date: String,
+    val total: Int,
+    @SerializedName("expired_count") val expiredCount: Int,
+    @SerializedName("expiring_today_count") val expiringTodayCount: Int,
+    @SerializedName("expiring_soon_count") val expiringSoonCount: Int,
+    @SerializedName("fresh_count") val freshCount: Int,
+    val products: List<ConsumerProductDto>
+)
+
+data class ConsumerCalendarDto(
+    val year: Int,
+    val month: Int,
+    val days: List<CalendarDayEntryDto>
+)

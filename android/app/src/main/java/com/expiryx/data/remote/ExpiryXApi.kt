@@ -81,6 +81,12 @@ interface ExpiryXApi {
     @GET("consumer/analytics")
     suspend fun getConsumerAnalytics(): ConsumerAnalyticsDto
 
+    @GET("consumer/calendar")
+    suspend fun getConsumerCalendar(
+        @Query("year") year: Int,
+        @Query("month") month: Int
+    ): ConsumerCalendarDto
+
     @GET("consumer/favorites")
     suspend fun getFavorites(): List<DealDto>
 

@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 30
 
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:8000,http://10.0.2.2:8000"
+    cors_origins: str = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8000,http://10.0.2.2:8000"
 
     rate_limit_auth_requests: int = 15
     rate_limit_window_seconds: int = 60

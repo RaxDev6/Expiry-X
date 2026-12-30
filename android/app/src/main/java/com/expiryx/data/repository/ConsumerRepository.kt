@@ -77,4 +77,7 @@ class ConsumerRepository @Inject constructor(
 
     suspend fun getAnalytics(): NetworkResult<ConsumerAnalyticsDto> =
         safeApiCall { api.getConsumerAnalytics() }
+
+    suspend fun getCalendar(year: Int, month: Int): NetworkResult<ConsumerCalendarDto> =
+        safeApiCall { api.getConsumerCalendar(year, month) }
 }
