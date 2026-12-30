@@ -17,27 +17,35 @@ class NotificationRepository @Inject constructor(
 ) {
     fun observeCached(): Flow<List<CachedNotification>> = dao.observeNotifications()
 
-    suspend fun getNotifications(): NetworkResult<List<NotificationDto>> {
-        return when (val res = safeApiCall { api.getNotifications() }) {
+    suspend fun getNotifications(
+        unreadOnly: Boolean = false,
+        type: String? = null
+    ): NetworkResult<List<NotificationDto>> {
+        return when (val res = safeApiCall { api.getNotifications(unreadOnly = unreadOnly, type = type) }) {
             is NetworkResult.Success -> {
-                dao.clearNotifications()
-                dao.insertNotifications(
-                    res.data.items.map {
-                        CachedNotification(
-                            id = it.id,
-                            type = it.type,
-                            title = it.title,
-                            body = it.body,
-                            isRead = it.isRead,
-                            createdAt = it.createdAt
-                        )
-                    }
-                )
+                if (!unreadOnly && type == null) {
+                    dao.clearNotifications()
+                    dao.insertNotifications(
+                        res.data.items.map {
+                            CachedNotification(
+                                id = it.id,
+                                type = it.type,
+                                title = it.title,
+                                body = it.body,
+                                isRead = it.isRead,
+                                createdAt = it.createdAt
+                            )
+                        }
+                    )
+                }
                 NetworkResult.Success(res.data.items)
             }
             is NetworkResult.Error -> res
         }
     }
+
+    suspend fun getUnreadCount(): NetworkResult<UnreadCountDto> =
+        safeApiCall { api.getUnreadCount() }
 
     suspend fun markRead(id: String): NetworkResult<NotificationDto> =
         safeApiCall { api.markNotificationRead(id) }
@@ -50,6 +58,15 @@ class NotificationRepository @Inject constructor(
 
     suspend fun updatePreferences(dto: NotificationPreferenceDto): NetworkResult<NotificationPreferenceDto> =
         safeApiCall { api.updateNotificationPreferences(dto) }
+
+    suspend fun getDevices(): NetworkResult<List<DeviceTokenDto>> =
+        safeApiCall { api.getRegisteredDevices() }
+
+    suspend fun registerDevice(token: String, deviceLabel: String? = null): NetworkResult<DeviceTokenDto> =
+        safeApiCall { api.registerDevice(DeviceTokenRegisterRequest(token = token, deviceLabel = deviceLabel)) }
+
+    suspend fun unregisterDevice(token: String): NetworkResult<MessageResponse> =
+        safeApiCall { api.unregisterDevice(token) }
 }
 
 @Singleton

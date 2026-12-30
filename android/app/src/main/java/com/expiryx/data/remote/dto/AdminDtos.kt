@@ -19,7 +19,30 @@ data class NotificationPreferenceDto(
     @SerializedName("push_enabled") val pushEnabled: Boolean,
     @SerializedName("reminder_days") val reminderDays: List<Int>,
     @SerializedName("daily_digest_enabled") val dailyDigestEnabled: Boolean,
-    @SerializedName("deal_updates_enabled") val dealUpdatesEnabled: Boolean
+    @SerializedName("deal_updates_enabled") val dealUpdatesEnabled: Boolean,
+    @SerializedName("expiry_alerts_enabled") val expiryAlertsEnabled: Boolean = true,
+    @SerializedName("low_stock_alerts_enabled") val lowStockAlertsEnabled: Boolean = true,
+    @SerializedName("deal_alerts_enabled") val dealAlertsEnabled: Boolean = true,
+    @SerializedName("promotional_enabled") val promotionalEnabled: Boolean = false,
+    @SerializedName("email_enabled") val emailEnabled: Boolean = false,
+    @SerializedName("quiet_hours_enabled") val quietHoursEnabled: Boolean = false,
+    @SerializedName("quiet_hours_start") val quietHoursStart: String = "22:00",
+    @SerializedName("quiet_hours_end") val quietHoursEnd: String = "07:00"
+)
+
+data class DeviceTokenRegisterRequest(
+    val token: String,
+    val platform: String = "android",
+    @SerializedName("device_label") val deviceLabel: String? = null
+)
+
+data class DeviceTokenDto(
+    val id: String,
+    val platform: String,
+    @SerializedName("device_label") val deviceLabel: String? = null,
+    @SerializedName("masked_token") val maskedToken: String,
+    @SerializedName("is_active") val isActive: Boolean,
+    @SerializedName("last_seen_at") val lastSeenAt: String? = null
 )
 
 data class AdminPlatformStatsDto(

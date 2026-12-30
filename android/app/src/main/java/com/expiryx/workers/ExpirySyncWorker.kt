@@ -51,7 +51,14 @@ class ExpirySyncWorker @AssistedInject constructor(
 
             val unread = response.items.filter { !it.isRead }
             if (unread.isNotEmpty()) {
-                postLocalNotification(unread.first().title, unread.first().body)
+                val first = unread.first()
+                postLocalNotification(
+                    title = first.title,
+                    body = first.body,
+                    notificationId = first.id,
+                    referenceType = first.referenceType,
+                    referenceId = first.referenceId
+                )
             }
             Result.success()
         } catch (_: Exception) {
@@ -59,7 +66,13 @@ class ExpirySyncWorker @AssistedInject constructor(
         }
     }
 
-    private fun postLocalNotification(title: String, body: String) {
+    private fun postLocalNotification(
+        title: String,
+        body: String,
+        notificationId: String? = null,
+        referenceType: String? = null,
+        referenceId: String? = null
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 applicationContext,
@@ -69,10 +82,13 @@ class ExpirySyncWorker @AssistedInject constructor(
         }
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            notificationId?.let { putExtra("notification_id", it) }
+            referenceType?.let { putExtra("reference_type", it) }
+            referenceId?.let { putExtra("reference_id", it) }
         }
         val pendingIntent = PendingIntent.getActivity(
             applicationContext,
-            0,
+            (notificationId ?: title).hashCode(),
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )

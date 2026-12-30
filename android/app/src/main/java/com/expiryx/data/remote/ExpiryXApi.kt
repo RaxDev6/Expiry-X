@@ -218,6 +218,8 @@ interface ExpiryXApi {
     // Notifications
     @GET("notifications")
     suspend fun getNotifications(
+        @Query("unread_only") unreadOnly: Boolean = false,
+        @Query("type") type: String? = null,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 50
     ): PaginatedResponse<NotificationDto>
@@ -236,6 +238,15 @@ interface ExpiryXApi {
 
     @PUT("notifications/preferences")
     suspend fun updateNotificationPreferences(@Body body: NotificationPreferenceDto): NotificationPreferenceDto
+
+    @GET("notifications/devices")
+    suspend fun getRegisteredDevices(): List<DeviceTokenDto>
+
+    @POST("notifications/devices")
+    suspend fun registerDevice(@Body body: DeviceTokenRegisterRequest): DeviceTokenDto
+
+    @DELETE("notifications/devices/{token}")
+    suspend fun unregisterDevice(@Path("token") token: String): MessageResponse
 
     // Admin
     @GET("admin/stats")

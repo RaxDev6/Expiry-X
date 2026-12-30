@@ -23,6 +23,14 @@ class NotificationPreferenceResponse(ORMModel):
     reminder_days: list[int]
     daily_digest_enabled: bool
     deal_updates_enabled: bool
+    expiry_alerts_enabled: bool = True
+    low_stock_alerts_enabled: bool = True
+    deal_alerts_enabled: bool = True
+    promotional_enabled: bool = False
+    email_enabled: bool = False
+    quiet_hours_enabled: bool = False
+    quiet_hours_start: str = "22:00"
+    quiet_hours_end: str = "07:00"
 
 
 class NotificationPreferenceUpdateRequest(BaseModel):
@@ -30,6 +38,39 @@ class NotificationPreferenceUpdateRequest(BaseModel):
     reminder_days: list[int] | None = None
     daily_digest_enabled: bool | None = None
     deal_updates_enabled: bool | None = None
+    expiry_alerts_enabled: bool | None = None
+    low_stock_alerts_enabled: bool | None = None
+    deal_alerts_enabled: bool | None = None
+    promotional_enabled: bool | None = None
+    email_enabled: bool | None = None
+    quiet_hours_enabled: bool | None = None
+    quiet_hours_start: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    quiet_hours_end: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class DeviceTokenRegisterRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=512)
+    platform: str = Field(default="android", pattern="^(android|ios|web)$")
+    device_label: str | None = Field(default=None, max_length=120)
+
+
+class DeviceTokenResponse(ORMModel):
+    id: str
+    platform: str
+    device_label: str | None = None
+    masked_token: str
+    is_active: bool
+    last_seen_at: datetime | None = None
+
+
+class BackgroundJobRunResponse(ORMModel):
+    id: str
+    job_name: str
+    status: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    summary_json: str | None = None
+    error_message: str | None = None
 
 
 class AdminPlatformStatsResponse(BaseModel):

@@ -29,6 +29,7 @@ import com.expiryx.ui.auth.LoginScreen
 import com.expiryx.ui.auth.RegisterScreen
 import com.expiryx.ui.auth.VerifyEmailScreen
 import com.expiryx.ui.consumer.*
+import com.expiryx.ui.notifications.NotificationSettingsScreen
 import com.expiryx.ui.notifications.NotificationsScreen
 import com.expiryx.ui.onboarding.OnboardingScreen
 import com.expiryx.ui.onboarding.RoleSelectionScreen
@@ -82,9 +83,10 @@ object Routes {
     const val SELLER_BULK_IMPORT = "seller/bulk_import"
     const val SELLER_ACTIVITY = "seller/activity"
 
-    // Shared full-screen scanner & confirmation
+    // Shared full-screen scanner, confirmation & notifications
     const val SCANNER = "scanner/{targetMode}?inventoryId={inventoryId}"
     const val SCAN_CONFIRM = "scan_confirm/{targetMode}?inventoryId={inventoryId}"
+    const val NOTIFICATION_SETTINGS = "notifications/settings"
 
     // Admin
     const val ADMIN_DASHBOARD = "admin/dashboard"
@@ -473,7 +475,22 @@ private fun ExpiryXNavGraph(
         composable(Routes.CONSUMER_ORDERS) {
             ConsumerOrdersScreen(onBack = { navController.popBackStack() })
         }
-        composable(Routes.CONSUMER_NOTIFICATIONS) { NotificationsScreen() }
+        composable(Routes.CONSUMER_NOTIFICATIONS) {
+            NotificationsScreen(
+                onOpenSettings = { navController.navigate(Routes.NOTIFICATION_SETTINGS) },
+                onOpenReference = { refType, refId ->
+                    if (refId == null) return@NotificationsScreen
+                    when (refType) {
+                        "consumer_product" -> navController.navigate("consumer/product/$refId")
+                        "deal" -> navController.navigate("consumer/deal/$refId")
+                        "inventory_batch" -> navController.navigate(Routes.SELLER_EXPIRY)
+                    }
+                }
+            )
+        }
+        composable(Routes.NOTIFICATION_SETTINGS) {
+            NotificationSettingsScreen(onBack = { navController.popBackStack() })
+        }
         composable(Routes.CONSUMER_PROFILE) { ProfileScreen(onLoggedOut = onLogout) }
 
         // Seller

@@ -70,6 +70,14 @@ class NotificationPreference(TimestampMixin, Base):
     reminder_days_csv: Mapped[str] = mapped_column(String(64), default="7,3,1,0", nullable=False)
     daily_digest_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     deal_updates_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    expiry_alerts_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    low_stock_alerts_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    deal_alerts_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    promotional_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    email_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    quiet_hours_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    quiet_hours_start: Mapped[str] = mapped_column(String(5), default="22:00", nullable=False)
+    quiet_hours_end: Mapped[str] = mapped_column(String(5), default="07:00", nullable=False)
 
 
 class Favorite(TimestampMixin, Base):
