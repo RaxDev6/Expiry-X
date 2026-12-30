@@ -21,15 +21,17 @@ import com.expiryx.ui.theme.Spacing
 fun LoginScreen(
     onNavigateToRegister: () -> Unit,
     onNavigateToForgotPassword: () -> Unit,
-    onAuthenticated: (String) -> Unit,
+    onAuthenticated: (role: String, needsRoleSelection: Boolean) -> Unit,
     viewModel: AuthViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
-    LaunchedEffect(state.authenticatedRole) {
-        state.authenticatedRole?.let(onAuthenticated)
+    LaunchedEffect(state.authenticatedRole, state.needsRoleSelection) {
+        state.authenticatedRole?.let { role ->
+            onAuthenticated(role, state.needsRoleSelection)
+        }
     }
 
     Scaffold(

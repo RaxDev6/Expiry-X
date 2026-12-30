@@ -9,6 +9,7 @@ from app.schemas.auth import (
     AuthTokenResponse,
     DevOtpResponse,
     ForgotPasswordRequest,
+    GoogleAuthRequest,
     LoginRequest,
     LogoutRequest,
     ProfileUpdateRequest,
@@ -16,6 +17,7 @@ from app.schemas.auth import (
     RegisterRequest,
     ResendOtpRequest,
     ResetPasswordRequest,
+    SelectRoleRequest,
     UpdateFcmTokenRequest,
     UserResponse,
     VerifyEmailRequest,
@@ -43,6 +45,24 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> AuthTok
 )
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> AuthTokenResponse:
     return auth_service.login_user(db, payload)
+
+
+@router.post(
+    "/google",
+    response_model=AuthTokenResponse,
+    dependencies=[Depends(rate_limit_auth)],
+)
+def google_sign_in(payload: GoogleAuthRequest, db: Session = Depends(get_db)) -> AuthTokenResponse:
+    return auth_service.google_sign_in(db, payload)
+
+
+@router.post("/role", response_model=AuthTokenResponse)
+def select_role(
+    payload: SelectRoleRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AuthTokenResponse:
+    return auth_service.select_role(db, user, payload)
 
 
 @router.post(

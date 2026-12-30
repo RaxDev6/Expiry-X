@@ -18,6 +18,13 @@ data class RegisterRequest(
 
 data class LoginRequest(val email: String, val password: String)
 
+data class GoogleAuthRequest(
+    @SerializedName("id_token") val idToken: String,
+    val timezone: String = java.util.TimeZone.getDefault().id
+)
+
+data class SelectRoleRequest(val role: String)
+
 data class RefreshTokenRequest(@SerializedName("refresh_token") val refreshToken: String)
 
 data class LogoutRequest(@SerializedName("refresh_token") val refreshToken: String? = null)
@@ -76,6 +83,11 @@ data class UserDto(
     val role: String,
     val status: String,
     @SerializedName("email_verified") val emailVerified: Boolean,
+    @SerializedName("auth_provider") val authProvider: String = "email",
+    @SerializedName("role_selected") val roleSelected: Boolean = true,
+    @SerializedName("is_setup_complete") val isSetupComplete: Boolean = true,
+    @SerializedName("display_name") val rawDisplayName: String? = null,
+    @SerializedName("avatar_url") val avatarUrl: String? = null,
     val timezone: String,
     @SerializedName("consumer_profile") val consumerProfile: ConsumerProfileDto? = null,
     @SerializedName("seller_profile") val sellerProfile: SellerProfileDto? = null,
@@ -85,6 +97,7 @@ data class UserDto(
         get() = consumerProfile?.fullName
             ?: sellerProfile?.businessName
             ?: adminProfile?.fullName
+            ?: rawDisplayName
             ?: email
 }
 
@@ -94,6 +107,7 @@ data class AuthTokenResponse(
     @SerializedName("token_type") val tokenType: String,
     @SerializedName("expires_in") val expiresIn: Int,
     val user: UserDto,
+    @SerializedName("needs_role_selection") val needsRoleSelection: Boolean = false,
     @SerializedName("dev_verification_otp") val devVerificationOtp: String? = null
 )
 
