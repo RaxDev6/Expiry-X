@@ -6,7 +6,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.consumer import ConsumerProduct, NotificationPreference
+from app.core.websocket import realtime_hub
+from app.models.consumer import ConsumerProduct, Favorite, NotificationPreference
 from app.models.enums import (
     ConsumerProductOutcome,
     DealStatus,
@@ -48,6 +49,10 @@ def get_or_create_preferences(db: Session, user_id: str) -> NotificationPreferen
             reminder_days_csv="7,3,1,0",
             daily_digest_enabled=False,
             deal_updates_enabled=True,
+            nearby_deals_enabled=True,
+            saved_offer_alerts_enabled=True,
+            inventory_warnings_enabled=True,
+            deal_radius_km=10.0,
         )
         db.add(pref)
         db.flush()
@@ -62,6 +67,10 @@ def get_preferences_response(db: Session, user_id: str) -> NotificationPreferenc
         reminder_days=parse_reminder_days(pref.reminder_days_csv),
         daily_digest_enabled=pref.daily_digest_enabled,
         deal_updates_enabled=pref.deal_updates_enabled,
+        nearby_deals_enabled=pref.nearby_deals_enabled,
+        saved_offer_alerts_enabled=pref.saved_offer_alerts_enabled,
+        inventory_warnings_enabled=pref.inventory_warnings_enabled,
+        deal_radius_km=pref.deal_radius_km,
     )
 
 
@@ -78,6 +87,14 @@ def update_preferences(
         pref.daily_digest_enabled = payload.daily_digest_enabled
     if payload.deal_updates_enabled is not None:
         pref.deal_updates_enabled = payload.deal_updates_enabled
+    if payload.nearby_deals_enabled is not None:
+        pref.nearby_deals_enabled = payload.nearby_deals_enabled
+    if payload.saved_offer_alerts_enabled is not None:
+        pref.saved_offer_alerts_enabled = payload.saved_offer_alerts_enabled
+    if payload.inventory_warnings_enabled is not None:
+        pref.inventory_warnings_enabled = payload.inventory_warnings_enabled
+    if payload.deal_radius_km is not None:
+        pref.deal_radius_km = payload.deal_radius_km
     db.commit()
     db.refresh(pref)
     return NotificationPreferenceResponse(
@@ -85,6 +102,10 @@ def update_preferences(
         reminder_days=parse_reminder_days(pref.reminder_days_csv),
         daily_digest_enabled=pref.daily_digest_enabled,
         deal_updates_enabled=pref.deal_updates_enabled,
+        nearby_deals_enabled=pref.nearby_deals_enabled,
+        saved_offer_alerts_enabled=pref.saved_offer_alerts_enabled,
+        inventory_warnings_enabled=pref.inventory_warnings_enabled,
+        deal_radius_km=pref.deal_radius_km,
     )
 
 
@@ -275,6 +296,54 @@ def run_expiry_notification_scan(db: Session) -> dict[str, int]:
                 reference_type="deal",
                 reference_id=deal.id,
                 dedupe_key=f"deal:{deal.id}:deactivated:{new_status.value}",
+            )
+            realtime_hub.broadcast_marketplace(
+                "deal_deactivated",
+                {"deal_id": deal.id, "status": new_status.value, "reason": reason},
+            )
+        else:
+            # Saved offer expiration reminder when valid_until is within 24 hours
+            vu = deal.valid_until.replace(tzinfo=now.tzinfo) if (deal.valid_until and deal.valid_until.tzinfo is None) else deal.valid_until
+            if vu and timedelta(0) < (vu - now) <= timedelta(hours=24):
+                fav_user_ids = db.scalars(
+                    select(Favorite.consumer_user_id).where(Favorite.deal_id == deal.id)
+                ).all()
+                for fav_uid in set(fav_user_ids):
+                    pref = get_or_create_preferences(db, fav_uid)
+                    if not pref.saved_offer_alerts_enabled:
+                        continue
+                    create_notification(
+                        db,
+                        user_id=fav_uid,
+                        notification_type=NotificationType.OFFER_EXPIRING,
+                        title=f"Saved offer ending soon: {deal.title}",
+                        body=f"Your saved {int(deal.discount_percentage)}% off deal expires within 24 hours.",
+                        reference_type="deal",
+                        reference_id=deal.id,
+                        dedupe_key=f"offer_expiring:{deal.id}:user:{fav_uid}",
+                    )
+
+    # 4. Seller low-stock / critical expiry warnings for batches lacking an active deal
+    active_batch_ids = {d.batch_id for d in active_deals if d.status == DealStatus.ACTIVE}
+    for batch in batches:
+        uid = batch.seller_user_id
+        pref = get_or_create_preferences(db, uid)
+        if not pref.inventory_warnings_enabled:
+            continue
+        user = user_cache[uid][0] if uid in user_cache else db.get(User, uid)
+        today = local_today(user.timezone if user else "UTC")
+        rem = days_until_expiry(batch.expiry_date, today)
+        inv_name = batch.inventory.name if batch.inventory else "Inventory Item"
+        if 0 <= rem <= 3 and batch.id not in active_batch_ids:
+            create_notification(
+                db,
+                user_id=uid,
+                notification_type=NotificationType.SELLER_EXPIRY_ALERT,
+                title=f"Urgent: {inv_name} expires in {rem} day(s)",
+                body=f"Batch '{batch.batch_number}' has {batch.quantity} units with no active discount offer.",
+                reference_type="inventory_batch",
+                reference_id=batch.id,
+                dedupe_key=f"seller_urgent_no_deal:{batch.id}:{today.isoformat()}",
             )
 
     db.commit()

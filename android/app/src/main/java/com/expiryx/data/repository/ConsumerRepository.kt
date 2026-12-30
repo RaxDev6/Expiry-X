@@ -75,6 +75,6 @@ class ConsumerRepository @Inject constructor(
     suspend fun lookupBarcode(barcode: String): NetworkResult<BarcodeLookupDto> =
         safeApiCall { api.lookupBarcode(barcode) }
 
-    suspend fun getAnalytics(): NetworkResult<ConsumerAnalyticsDto> =
-        safeApiCall { api.getConsumerAnalytics() }
+    suspend fun getAnalytics(startDate: String? = null, endDate: String? = null): NetworkResult<ConsumerAnalyticsDto> =
+        safeApiCall { api.getConsumerAnalytics(startDate, endDate) }
 }

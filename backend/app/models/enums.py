@@ -27,6 +27,15 @@ class ExpiryStatus(str, Enum):
     EXPIRED = "expired"
 
 
+class ExpiryRiskLevel(str, Enum):
+    SAFE = "safe"
+    MONITOR = "monitor"
+    WARNING = "warning"
+    URGENT = "urgent"
+    CRITICAL = "critical"
+    EXPIRED = "expired"
+
+
 class ConsumerProductOutcome(str, Enum):
     ACTIVE = "active"
     CONSUMED = "consumed"
@@ -79,6 +88,11 @@ class NotificationType(str, Enum):
     DEAL_DEACTIVATED = "deal_deactivated"
     VERIFICATION_UPDATE = "verification_update"
     ORDER_UPDATE = "order_update"
+    NEW_NEARBY_DEAL = "new_nearby_deal"
+    SAVED_OFFER_UPDATE = "saved_offer_update"
+    OFFER_EXPIRING = "offer_expiring"
+    SELLER_EXPIRY_ALERT = "seller_expiry_alert"
+    INVENTORY_WARNING = "inventory_warning"
     SYSTEM = "system"
 
 

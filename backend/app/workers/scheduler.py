@@ -1,10 +1,12 @@
 """APScheduler background worker for expiry notifications and deal sweeps."""
 import logging
+import time
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.core.config import settings
 from app.core.database import SessionLocal
+from app.core.monitoring import metrics
 from app.services.notification_service import run_expiry_notification_scan
 
 logger = logging.getLogger(__name__)
@@ -13,11 +15,16 @@ _scheduler: BackgroundScheduler | None = None
 
 
 def _run_scheduled_expiry_job() -> None:
+    started = time.perf_counter()
     db = SessionLocal()
     try:
         result = run_expiry_notification_scan(db)
-        logger.info("Scheduled expiry scan complete: %s", result)
+        duration_ms = (time.perf_counter() - started) * 1000
+        metrics.record_job("expiry_notification_scan", ok=True, duration_ms=duration_ms)
+        logger.info("Scheduled expiry scan complete (%.1f ms): %s", duration_ms, result)
     except Exception as exc:  # pragma: no cover
+        duration_ms = (time.perf_counter() - started) * 1000
+        metrics.record_job("expiry_notification_scan", ok=False, duration_ms=duration_ms, error=str(exc))
         logger.exception("Scheduled expiry scan failed: %s", exc)
     finally:
         db.close()

@@ -179,6 +179,7 @@ class UserResponse(ORMModel):
     status: AccountStatus
     email_verified: bool
     auth_provider: str = "email"
+    firebase_uid: str | None = None
     role_selected: bool = True
     is_setup_complete: bool = True
     display_name: str | None = None
@@ -212,6 +213,9 @@ class AuthTokenResponse(BaseModel):
     expires_in: int
     user: UserResponse
     needs_role_selection: bool = False
+    active_profile_id: str | None = None
+    auth_state: str = "ready"
+    profiles: list[dict] = []
     dev_verification_otp: str | None = None
 
 

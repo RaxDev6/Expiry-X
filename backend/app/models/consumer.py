@@ -6,6 +6,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     Numeric,
@@ -26,6 +27,9 @@ class ConsumerProduct(TimestampMixin, Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
     consumer_user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    profile_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("user_profiles.id", ondelete="CASCADE"), nullable=True, index=True
     )
     product_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("products.id", ondelete="SET NULL"), nullable=True
@@ -70,6 +74,48 @@ class NotificationPreference(TimestampMixin, Base):
     reminder_days_csv: Mapped[str] = mapped_column(String(64), default="7,3,1,0", nullable=False)
     daily_digest_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     deal_updates_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    nearby_deals_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    saved_offer_alerts_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    inventory_warnings_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    deal_radius_km: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)
+
+
+class ConsumerPreference(TimestampMixin, Base):
+    """Non-sensitive consumer preferences for deal personalization and manual discovery area."""
+
+    __tablename__ = "consumer_preferences"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False, index=True
+    )
+    preferred_category_ids_csv: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    max_budget: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    manual_location_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    manual_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    manual_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    search_radius_km: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)
+
+
+class RecentlyViewedDeal(TimestampMixin, Base):
+    """Tracks recently viewed marketplace offers for consumer personalization."""
+
+    __tablename__ = "recently_viewed_deals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    consumer_user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    deal_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("deals.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    viewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+    deal = relationship("Deal", lazy="joined")
+
+    __table_args__ = (
+        UniqueConstraint("consumer_user_id", "deal_id", name="uq_recently_viewed_consumer_deal"),
+    )
 
 
 class Favorite(TimestampMixin, Base):

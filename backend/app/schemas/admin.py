@@ -23,6 +23,10 @@ class NotificationPreferenceResponse(ORMModel):
     reminder_days: list[int]
     daily_digest_enabled: bool
     deal_updates_enabled: bool
+    nearby_deals_enabled: bool = True
+    saved_offer_alerts_enabled: bool = True
+    inventory_warnings_enabled: bool = True
+    deal_radius_km: float = 10.0
 
 
 class NotificationPreferenceUpdateRequest(BaseModel):
@@ -30,6 +34,10 @@ class NotificationPreferenceUpdateRequest(BaseModel):
     reminder_days: list[int] | None = None
     daily_digest_enabled: bool | None = None
     deal_updates_enabled: bool | None = None
+    nearby_deals_enabled: bool | None = None
+    saved_offer_alerts_enabled: bool | None = None
+    inventory_warnings_enabled: bool | None = None
+    deal_radius_km: float | None = Field(default=None, gt=0, le=200)
 
 
 class AdminPlatformStatsResponse(BaseModel):

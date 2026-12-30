@@ -7,6 +7,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
+    Integer,
     Numeric,
     String,
     Text,
@@ -83,6 +84,7 @@ class InventoryBatch(TimestampMixin, Base):
     removed_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     purchase_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     selling_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    minimum_selling_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     stock_status: Mapped[StockStatus] = mapped_column(
         Enum(StockStatus, native_enum=False),
         default=StockStatus.IN_STOCK,
@@ -163,6 +165,9 @@ class Deal(TimestampMixin, Base):
         index=True,
     )
     deactivation_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    views_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    saves_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    recommended_discount_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
 
     batch: Mapped["InventoryBatch"] = relationship(back_populates="deals", lazy="joined")
     inventory: Mapped["Inventory"] = relationship(lazy="joined")

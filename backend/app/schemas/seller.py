@@ -23,6 +23,7 @@ class InventoryBatchCreateRequest(BaseModel):
     quantity: Decimal = Field(gt=0)
     purchase_price: Decimal = Field(ge=0)
     selling_price: Decimal = Field(gt=0)
+    minimum_selling_price: Decimal | None = Field(default=None, ge=0)
 
 
 class InventoryBatchUpdateRequest(BaseModel):
@@ -31,6 +32,7 @@ class InventoryBatchUpdateRequest(BaseModel):
     expiry_date: date | None = None
     purchase_price: Decimal | None = Field(default=None, ge=0)
     selling_price: Decimal | None = Field(default=None, gt=0)
+    minimum_selling_price: Decimal | None = Field(default=None, ge=0)
     quantity: Decimal | None = Field(default=None, ge=0)
     note: str | None = Field(default=None, max_length=255)
 
@@ -55,6 +57,7 @@ class InventoryBatchResponse(ORMModel):
     removed_quantity: Decimal
     purchase_price: Decimal
     selling_price: Decimal
+    minimum_selling_price: Decimal | None = None
     stock_status: StockStatus
     days_until_expiry: int
     expiry_status: ExpiryStatus
@@ -167,9 +170,22 @@ class SellerAnalyticsResponse(BaseModel):
     monthly_sales_total: Decimal
     products_sold: Decimal
     expired_inventory_units: Decimal
+    expired_stock_value: Decimal = Decimal("0.00")
     estimated_wastage: Decimal
+    approaching_expiry_batches: int = 0
+    approaching_expiry_units: Decimal = Decimal("0")
+    approaching_expiry_value: Decimal = Decimal("0.00")
+    discount_units_sold: Decimal = Decimal("0")
+    discount_revenue: Decimal = Decimal("0.00")
+    discount_orders_count: int = 0
+    estimated_losses_prevented: Decimal = Decimal("0.00")
+    total_deal_views: int = 0
+    total_deal_saves: int = 0
+    discount_conversion_rate_pct: Decimal = Decimal("0.00")
     active_deals_count: int
     total_discount_savings_offered: Decimal
+    date_from: date | None = None
+    date_to: date | None = None
     monthly_sales: list[SellerMonthlySalePoint]
     category_inventory: list[SellerCategoryValuePoint]
 
@@ -235,6 +251,13 @@ class DealResponse(ORMModel):
     deactivation_reason: str | None = None
     distance_km: float | None = None
     is_favorite: bool = False
+    views_count: int = 0
+    saves_count: int = 0
+    recommended_discount_pct: Decimal | None = None
+    seller_latitude: float | None = None
+    seller_longitude: float | None = None
+    savings_amount: Decimal = Decimal("0.00")
+    risk_level: str | None = None
     created_at: datetime
 
 

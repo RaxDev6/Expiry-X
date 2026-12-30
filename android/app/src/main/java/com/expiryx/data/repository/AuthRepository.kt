@@ -49,8 +49,68 @@ class AuthRepository @Inject constructor(
                     displayName = data.user.displayName,
                     emailVerified = data.user.emailVerified,
                     roleSelected = data.user.roleSelected,
-                    setupComplete = data.user.isSetupComplete && !data.needsRoleSelection
+                    setupComplete = data.authState == "ready" || data.authState == "multiple_profiles",
+                    activeProfileId = data.activeProfileId
                 )
+                res
+            }
+            is NetworkResult.Error -> res
+        }
+    }
+
+    suspend fun getAuthState(): NetworkResult<AuthStateResponse> =
+        safeApiCall { api.getAuthState() }
+
+    suspend fun getProfiles(): NetworkResult<List<UserProfileDto>> =
+        safeApiCall { api.getProfiles() }
+
+    suspend fun createProfile(req: ProfileCreateRequest): NetworkResult<AuthTokenResponse> {
+        return when (val res = safeApiCall { api.createProfile(req) }) {
+            is NetworkResult.Success -> {
+                val data = res.data
+                sessionManager.saveSession(
+                    accessToken = data.accessToken,
+                    refreshToken = data.refreshToken,
+                    userId = data.user.id,
+                    email = data.user.email,
+                    role = data.user.role,
+                    displayName = data.user.displayName,
+                    emailVerified = data.user.emailVerified,
+                    roleSelected = true,
+                    setupComplete = true,
+                    activeProfileId = data.activeProfileId
+                )
+                dao.clearConsumerProducts()
+                dao.clearInventory()
+                res
+            }
+            is NetworkResult.Error -> res
+        }
+    }
+
+    suspend fun updateMultiProfile(id: String, req: ProfileUpdateMultiRequest): NetworkResult<UserProfileDto> =
+        safeApiCall { api.updateMultiProfile(id, req) }
+
+    suspend fun switchProfile(profileId: String): NetworkResult<AuthTokenResponse> {
+        return when (val res = safeApiCall { api.switchProfile(profileId) }) {
+            is NetworkResult.Success -> {
+                val data = res.data
+                val activeName = data.profiles.firstOrNull { it.id == data.activeProfileId }?.profileName
+                    ?: data.user.displayName
+                sessionManager.saveSession(
+                    accessToken = data.accessToken,
+                    refreshToken = data.refreshToken,
+                    userId = data.user.id,
+                    email = data.user.email,
+                    role = data.user.role,
+                    displayName = activeName,
+                    emailVerified = data.user.emailVerified,
+                    roleSelected = true,
+                    setupComplete = true,
+                    activeProfileId = data.activeProfileId
+                )
+                dao.clearConsumerProducts()
+                dao.clearInventory()
                 res
             }
             is NetworkResult.Error -> res

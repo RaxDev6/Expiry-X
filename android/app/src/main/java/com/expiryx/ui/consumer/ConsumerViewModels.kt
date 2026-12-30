@@ -2,11 +2,15 @@ package com.expiryx.ui.consumer
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.expiryx.core.DeviceCoordinates
+import com.expiryx.core.LocationHelper
 import com.expiryx.core.NetworkResult
+import com.expiryx.data.remote.RealtimeSocketClient
 import com.expiryx.data.remote.dto.*
 import com.expiryx.data.repository.ConsumerRepository
 import com.expiryx.data.repository.DealRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +37,7 @@ class ConsumerViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(ConsumerUiState())
     val uiState: StateFlow<ConsumerUiState> = _uiState.asStateFlow()
+    private var analyticsJob: Job? = null
 
     fun loadDashboard() {
         viewModelScope.launch {
@@ -154,10 +159,11 @@ class ConsumerViewModel @Inject constructor(
         }
     }
 
-    fun loadAnalytics() {
-        viewModelScope.launch {
+    fun loadAnalytics(startDate: String? = null, endDate: String? = null) {
+        analyticsJob?.cancel()
+        analyticsJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            when (val res = consumerRepository.getAnalytics()) {
+            when (val res = consumerRepository.getAnalytics(startDate, endDate)) {
                 is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     analytics = res.data
@@ -180,23 +186,105 @@ data class DiscoverUiState(
     val error: String? = null,
     val message: String? = null,
     val deals: List<DealDto> = emptyList(),
+    val categories: List<CategoryDto> = emptyList(),
+    val selectedCategoryId: String? = null,
+    val shops: List<NearbyShopDto> = emptyList(),
+    val shopDeals: List<DealDto> = emptyList(),
+    val personalized: PersonalizedDealsDto? = null,
+    val preferences: ConsumerPreferenceDto = ConsumerPreferenceDto(),
     val favorites: List<DealDto> = emptyList(),
     val orders: List<OrderDto> = emptyList(),
-    val selectedDeal: DealDto? = null
+    val selectedDeal: DealDto? = null,
+    val deviceCoords: DeviceCoordinates? = null,
+    val locationLabel: String? = null,
+    val lastSortBy: String = "discount",
+    val lastSearch: String? = null
 )
 
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
-    private val dealRepository: DealRepository
+    private val dealRepository: DealRepository,
+    private val locationHelper: LocationHelper,
+    private val realtimeSocketClient: RealtimeSocketClient
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DiscoverUiState())
     val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
+    private var wsStarted = false
 
-    fun loadDeals(search: String? = null, sortBy: String = "discount", lat: Double? = null, lon: Double? = null) {
+    fun startRealtimeSync() {
+        if (wsStarted) return
+        wsStarted = true
+        viewModelScope.launch {
+            realtimeSocketClient.observeMarketplaceEvents().collect { ev ->
+                if (ev.event in setOf("deal_created", "deal_updated", "deal_stock_changed", "deal_deactivated")) {
+                    val s = _uiState.value
+                    loadDeals(search = s.lastSearch, categoryId = s.selectedCategoryId, sortBy = s.lastSortBy)
+                    s.selectedDeal?.let { current ->
+                        if (ev.dealId == null || ev.dealId == current.id) {
+                            loadDeal(current.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun hasLocationPermission(): Boolean = locationHelper.hasLocationPermission()
+
+    fun refreshDeviceLocation(onDone: (() -> Unit)? = null) {
+        viewModelScope.launch {
+            val coords = locationHelper.getCurrentCoordinates()
+            _uiState.value = _uiState.value.copy(
+                deviceCoords = coords,
+                locationLabel = if (coords != null) "Current location" else _uiState.value.preferences.manualLocationName
+            )
+            onDone?.invoke()
+            val s = _uiState.value
+            loadDeals(search = s.lastSearch, categoryId = s.selectedCategoryId, sortBy = s.lastSortBy)
+            loadNearbyShops()
+            loadRecommendations()
+        }
+    }
+
+    private fun effectiveLat(): Double? = _uiState.value.deviceCoords?.latitude ?: _uiState.value.preferences.manualLatitude
+    private fun effectiveLon(): Double? = _uiState.value.deviceCoords?.longitude ?: _uiState.value.preferences.manualLongitude
+
+    fun loadInitialMarketplace() {
+        startRealtimeSync()
+        viewModelScope.launch {
+            val catsRes = dealRepository.getCategories()
+            val cats = if (catsRes is NetworkResult.Success) catsRes.data else _uiState.value.categories
+            val prefRes = dealRepository.getConsumerPreferences()
+            val prefs = if (prefRes is NetworkResult.Success) prefRes.data else _uiState.value.preferences
+            _uiState.value = _uiState.value.copy(
+                categories = cats,
+                preferences = prefs,
+                locationLabel = _uiState.value.deviceCoords?.let { "Current location" } ?: prefs.manualLocationName
+            )
+            if (locationHelper.hasLocationPermission() && _uiState.value.deviceCoords == null) {
+                val coords = locationHelper.getCurrentCoordinates()
+                if (coords != null) {
+                    _uiState.value = _uiState.value.copy(deviceCoords = coords, locationLabel = "Current location")
+                }
+            }
+            loadDeals(sortBy = _uiState.value.lastSortBy)
+            loadNearbyShops()
+            loadRecommendations()
+        }
+    }
+
+    fun loadDeals(
+        search: String? = _uiState.value.lastSearch,
+        categoryId: String? = _uiState.value.selectedCategoryId,
+        sortBy: String = _uiState.value.lastSortBy,
+        lat: Double? = effectiveLat(),
+        lon: Double? = effectiveLon()
+    ) {
+        _uiState.value = _uiState.value.copy(lastSearch = search, selectedCategoryId = categoryId, lastSortBy = sortBy)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            when (val res = dealRepository.discoverDeals(search = search, sortBy = sortBy, lat = lat, lon = lon)) {
+            when (val res = dealRepository.discoverDeals(search = search, categoryId = categoryId, sortBy = sortBy, lat = lat, lon = lon)) {
                 is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     deals = res.data
@@ -209,14 +297,89 @@ class DiscoverViewModel @Inject constructor(
         }
     }
 
+    fun loadNearbyShops(search: String? = null) {
+        viewModelScope.launch {
+            when (val res = dealRepository.getNearbyShops(
+                lat = effectiveLat(),
+                lon = effectiveLon(),
+                radiusKm = _uiState.value.preferences.searchRadiusKm,
+                search = search
+            )) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(shops = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
+            }
+        }
+    }
+
+    fun loadShopDeals(sellerUserId: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = dealRepository.getShopDeals(sellerUserId, effectiveLat(), effectiveLon())) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, shopDeals = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun loadRecommendations() {
+        viewModelScope.launch {
+            when (val res = dealRepository.getRecommendations(
+                lat = effectiveLat(),
+                lon = effectiveLon(),
+                radiusKm = _uiState.value.preferences.searchRadiusKm
+            )) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(personalized = res.data)
+                is NetworkResult.Error -> Unit
+            }
+        }
+    }
+
+    fun loadPreferences() {
+        viewModelScope.launch {
+            val catsRes = dealRepository.getCategories()
+            val cats = if (catsRes is NetworkResult.Success) catsRes.data else _uiState.value.categories
+            when (val res = dealRepository.getConsumerPreferences()) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    categories = cats,
+                    preferences = res.data,
+                    locationLabel = _uiState.value.deviceCoords?.let { "Current location" } ?: res.data.manualLocationName
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(categories = cats, error = res.message)
+            }
+        }
+    }
+
+    fun savePreferences(dto: ConsumerPreferenceDto, onSaved: (() -> Unit)? = null) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, message = null)
+            when (val res = dealRepository.updateConsumerPreferences(dto)) {
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        preferences = res.data,
+                        locationLabel = _uiState.value.deviceCoords?.let { "Current location" } ?: res.data.manualLocationName,
+                        message = "Preferences saved"
+                    )
+                    loadDeals()
+                    loadNearbyShops()
+                    loadRecommendations()
+                    onSaved?.invoke()
+                }
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
     fun loadDeal(id: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            when (val res = dealRepository.getDealDetail(id)) {
-                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    selectedDeal = res.data
-                )
+            when (val res = dealRepository.getDealDetail(id, effectiveLat(), effectiveLon())) {
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        selectedDeal = res.data
+                    )
+                }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     error = res.message
@@ -232,8 +395,11 @@ class DiscoverViewModel @Inject constructor(
                     val isFav = res.data.isFavorite
                     _uiState.value = _uiState.value.copy(
                         deals = _uiState.value.deals.map { if (it.id == dealId) it.copy(isFavorite = isFav) else it },
+                        shopDeals = _uiState.value.shopDeals.map { if (it.id == dealId) it.copy(isFavorite = isFav) else it },
+                        favorites = if (!isFav) _uiState.value.favorites.filterNot { it.id == dealId } else _uiState.value.favorites,
                         selectedDeal = _uiState.value.selectedDeal?.let { if (it.id == dealId) it.copy(isFavorite = isFav) else it }
                     )
+                    loadRecommendations()
                 }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
             }

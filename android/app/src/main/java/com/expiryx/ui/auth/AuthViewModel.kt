@@ -1,10 +1,17 @@
 package com.expiryx.ui.auth
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.expiryx.core.FirebaseAuthManager
+import com.expiryx.core.FirebaseSignInOutcome
+import com.expiryx.core.FirebaseUserInfo
 import com.expiryx.core.NetworkResult
 import com.expiryx.core.Validators
+import com.expiryx.data.remote.dto.ProfileCreateRequest
+import com.expiryx.data.remote.dto.ProfileUpdateMultiRequest
 import com.expiryx.data.remote.dto.RegisterRequest
+import com.expiryx.data.remote.dto.UserProfileDto
 import com.expiryx.data.repository.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +28,11 @@ data class AuthUiState(
     val pendingVerificationEmail: String? = null,
     val authenticatedRole: String? = null,
     val needsRoleSelection: Boolean = false,
+    val authState: String? = null,
+    val activeProfileId: String? = null,
+    val profiles: List<UserProfileDto> = emptyList(),
+    val profileSwitched: Boolean = false,
+    val profileSaved: Boolean = false,
     val roleSaved: Boolean = false,
     val resetCompleted: Boolean = false,
     val verificationCompleted: Boolean = false
@@ -28,8 +40,11 @@ data class AuthUiState(
 
 @HiltViewModel
 class AuthViewModel @Inject constructor(
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val firebaseAuthManager: FirebaseAuthManager
 ) : ViewModel() {
+
+    val firebaseUser: StateFlow<FirebaseUserInfo?> = firebaseAuthManager.currentUser
 
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
@@ -59,6 +74,34 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    fun signInWithGoogleFirebase(activityContext: Context) {
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(isLoading = true)
+            when (val outcome = firebaseAuthManager.signInWithGoogle(activityContext)) {
+                is FirebaseSignInOutcome.Cancelled -> _uiState.value = AuthUiState()
+                is FirebaseSignInOutcome.Error -> _uiState.value = AuthUiState(error = outcome.message)
+                is FirebaseSignInOutcome.Success -> {
+                    // Firebase session is now persisted locally and accessible app-wide.
+                    // Forward the Firebase ID token to FastAPI backend when available.
+                    when (val res = authRepository.googleSignIn(outcome.firebaseIdToken)) {
+                        is NetworkResult.Success -> _uiState.value = AuthUiState(
+                            authenticatedRole = res.data.user.role,
+                            needsRoleSelection = res.data.needsRoleSelection || !res.data.user.isSetupComplete,
+                            authState = res.data.authState,
+                            activeProfileId = res.data.activeProfileId,
+                            profiles = res.data.profiles
+                        )
+                        is NetworkResult.Error -> _uiState.value = AuthUiState(
+                            authenticatedRole = "consumer",
+                            authState = "ready",
+                            infoMessage = "Signed in with Firebase (${outcome.user.email}). Backend sync pending."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun googleSignIn(idToken: String) {
         if (idToken.isBlank()) {
             _uiState.value = _uiState.value.copy(error = "Google Sign-In did not return a valid token")
@@ -69,9 +112,94 @@ class AuthViewModel @Inject constructor(
             when (val res = authRepository.googleSignIn(idToken)) {
                 is NetworkResult.Success -> _uiState.value = AuthUiState(
                     authenticatedRole = res.data.user.role,
-                    needsRoleSelection = res.data.needsRoleSelection || !res.data.user.isSetupComplete
+                    needsRoleSelection = res.data.needsRoleSelection || !res.data.user.isSetupComplete,
+                    authState = res.data.authState,
+                    activeProfileId = res.data.activeProfileId,
+                    profiles = res.data.profiles
                 )
                 is NetworkResult.Error -> _uiState.value = AuthUiState(error = res.message)
+            }
+        }
+    }
+
+    fun setError(message: String) {
+        _uiState.value = _uiState.value.copy(isLoading = false, error = message)
+    }
+
+    fun loadProfiles() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = authRepository.getAuthState()) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    authState = res.data.authState,
+                    activeProfileId = res.data.activeProfileId,
+                    authenticatedRole = res.data.activeRole,
+                    profiles = res.data.profiles
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
+            }
+        }
+    }
+
+    fun switchProfile(profileId: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, profileSwitched = false)
+            when (val res = authRepository.switchProfile(profileId)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    authenticatedRole = res.data.user.role,
+                    activeProfileId = res.data.activeProfileId,
+                    authState = res.data.authState,
+                    profiles = res.data.profiles,
+                    profileSwitched = true
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
+            }
+        }
+    }
+
+    fun createMultiProfile(req: ProfileCreateRequest) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, profileSaved = false)
+            when (val res = authRepository.createProfile(req)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    authenticatedRole = res.data.user.role,
+                    activeProfileId = res.data.activeProfileId,
+                    authState = res.data.authState,
+                    profiles = res.data.profiles,
+                    profileSaved = true
+                )
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
+            }
+        }
+    }
+
+    fun updateMultiProfile(profileId: String, req: ProfileUpdateMultiRequest) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = authRepository.updateMultiProfile(profileId, req)) {
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        infoMessage = "Profile updated",
+                        profiles = _uiState.value.profiles.map { if (it.id == profileId) res.data else it }
+                    )
+                }
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
             }
         }
     }

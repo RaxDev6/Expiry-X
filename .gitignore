@@ -17,6 +17,9 @@ htmlcov/
 backend/uploads/*
 !backend/uploads/.gitkeep
 backend/.env
+*firebase-adminsdk*.json
+firebase-service-account*.json
+service-account*.json
 
 # Android / Gradle
 android/.gradle/
@@ -41,3 +44,8 @@ android/app/google-services.json
 .DS_Store
 Thumbs.db
 *.log
+
+# Web frontend
+web/node_modules/
+web/dist/
+web/.env

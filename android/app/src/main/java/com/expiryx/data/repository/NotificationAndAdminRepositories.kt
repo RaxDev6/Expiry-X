@@ -50,6 +50,18 @@ class NotificationRepository @Inject constructor(
 
     suspend fun updatePreferences(dto: NotificationPreferenceDto): NetworkResult<NotificationPreferenceDto> =
         safeApiCall { api.updateNotificationPreferences(dto) }
+
+    suspend fun exportMyData(): NetworkResult<Map<String, Any>> =
+        safeApiCall { api.exportMyData() }
+
+    suspend fun deleteAccount(confirmation: String): NetworkResult<MessageResponse> =
+        safeApiCall { api.deleteAccount(mapOf("confirmation" to confirmation)) }
+
+    suspend fun getActiveSessions(): NetworkResult<List<Map<String, String>>> =
+        safeApiCall { api.getActiveSessions() }
+
+    suspend fun revokeAllSessions(): NetworkResult<MessageResponse> =
+        safeApiCall { api.revokeAllSessions() }
 }
 
 @Singleton

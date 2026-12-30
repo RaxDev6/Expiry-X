@@ -1,4 +1,6 @@
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from decimal import Decimal
+
+from sqlalchemy import Boolean, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -38,3 +40,26 @@ class Product(TimestampMixin, Base):
     )
 
     category: Mapped["ProductCategory | None"] = relationship(back_populates="products")
+
+
+class ShelfLifePolicy(TimestampMixin, Base):
+    """Configurable per-category rules for expiry intelligence and discount recommendations."""
+
+    __tablename__ = "shelf_life_policies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    category_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("product_categories.id", ondelete="CASCADE"), unique=True, nullable=True, index=True
+    )
+    policy_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    base_shelf_life_days: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    monitor_days: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    warning_days: Mapped[int] = mapped_column(Integer, default=14, nullable=False)
+    urgent_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
+    critical_days: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    safety_buffer_days: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    allow_near_expiry_sale: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    min_discount_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("10.00"), nullable=False)
+    max_discount_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("70.00"), nullable=False)
+
+    category: Mapped["ProductCategory | None"] = relationship(lazy="joined")

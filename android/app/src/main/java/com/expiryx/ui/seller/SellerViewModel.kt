@@ -3,12 +3,16 @@ package com.expiryx.ui.seller
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expiryx.core.NetworkResult
+import com.expiryx.core.SessionManager
+import com.expiryx.data.remote.RealtimeSocketClient
 import com.expiryx.data.remote.dto.*
 import com.expiryx.data.repository.SellerRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -23,16 +27,42 @@ data class SellerUiState(
     val deals: List<DealDto> = emptyList(),
     val orders: List<OrderDto> = emptyList(),
     val analytics: SellerAnalyticsDto? = null,
+    val intelligence: SellerIntelligenceDashboardDto? = null,
+    val batchRecommendation: DiscountRecommendationDto? = null,
     val actionCompleted: Boolean = false
 )
 
 @HiltViewModel
 class SellerViewModel @Inject constructor(
-    private val sellerRepository: SellerRepository
+    private val sellerRepository: SellerRepository,
+    private val sessionManager: SessionManager,
+    private val realtimeSocketClient: RealtimeSocketClient
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SellerUiState())
     val uiState: StateFlow<SellerUiState> = _uiState.asStateFlow()
+    private var wsStarted = false
+    private var analyticsJob: Job? = null
+
+    fun startRealtimeSync() {
+        if (wsStarted) return
+        wsStarted = true
+        viewModelScope.launch {
+            val token = sessionManager.sessionFlow.firstOrNull()?.accessToken ?: return@launch
+            realtimeSocketClient.observeSellerEvents(token).collect { ev ->
+                when (ev.event) {
+                    "order_created" -> {
+                        loadOrders()
+                        loadDashboard()
+                    }
+                    "intelligence_refreshed" -> {
+                        loadIntelligence()
+                        loadExpiryBuckets()
+                    }
+                }
+            }
+        }
+    }
 
     fun consumeActionFlag() {
         _uiState.value = _uiState.value.copy(actionCompleted = false)
@@ -170,12 +200,33 @@ class SellerViewModel @Inject constructor(
         }
     }
 
-    fun loadAnalytics() {
-        viewModelScope.launch {
+    fun loadAnalytics(startDate: String? = null, endDate: String? = null) {
+        analyticsJob?.cancel()
+        analyticsJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            when (val res = sellerRepository.getAnalytics()) {
+            when (val res = sellerRepository.getAnalytics(startDate, endDate)) {
                 is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, analytics = res.data)
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun loadIntelligence() {
+        startRealtimeSync()
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = sellerRepository.getIntelligenceDashboard()) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false, intelligence = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun loadBatchRecommendation(batchId: String) {
+        viewModelScope.launch {
+            when (val res = sellerRepository.getBatchRecommendation(batchId)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(batchRecommendation = res.data)
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(batchRecommendation = null)
             }
         }
     }

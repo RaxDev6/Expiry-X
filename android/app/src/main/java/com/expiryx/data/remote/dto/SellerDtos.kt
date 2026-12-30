@@ -16,6 +16,7 @@ data class InventoryBatchDto(
     @SerializedName("removed_quantity") val removedQuantity: String,
     @SerializedName("purchase_price") val purchasePrice: String,
     @SerializedName("selling_price") val sellingPrice: String,
+    @SerializedName("minimum_selling_price") val minimumSellingPrice: String? = null,
     @SerializedName("stock_status") val stockStatus: String,
     @SerializedName("days_until_expiry") val daysUntilExpiry: Int,
     @SerializedName("expiry_status") val expiryStatus: String
@@ -60,7 +61,8 @@ data class BatchCreateRequest(
     @SerializedName("expiry_date") val expiryDate: String,
     val quantity: String,
     @SerializedName("purchase_price") val purchasePrice: String,
-    @SerializedName("selling_price") val sellingPrice: String
+    @SerializedName("selling_price") val sellingPrice: String,
+    @SerializedName("minimum_selling_price") val minimumSellingPrice: String? = null
 )
 
 data class BatchActionRequest(
@@ -119,7 +121,18 @@ data class SellerAnalyticsDto(
     @SerializedName("monthly_sales_total") val monthlySalesTotal: String,
     @SerializedName("products_sold") val productsSold: String,
     @SerializedName("expired_inventory_units") val expiredInventoryUnits: String,
+    @SerializedName("expired_stock_value") val expiredStockValue: String = "0.00",
     @SerializedName("estimated_wastage") val estimatedWastage: String,
+    @SerializedName("approaching_expiry_batches") val approachingExpiryBatches: Int = 0,
+    @SerializedName("approaching_expiry_units") val approachingExpiryUnits: String = "0",
+    @SerializedName("approaching_expiry_value") val approachingExpiryValue: String = "0.00",
+    @SerializedName("discount_units_sold") val discountUnitsSold: String = "0",
+    @SerializedName("discount_revenue") val discountRevenue: String = "0.00",
+    @SerializedName("discount_orders_count") val discountOrdersCount: Int = 0,
+    @SerializedName("estimated_losses_prevented") val estimatedLossesPrevented: String = "0.00",
+    @SerializedName("total_deal_views") val totalDealViews: Int = 0,
+    @SerializedName("total_deal_saves") val totalDealSaves: Int = 0,
+    @SerializedName("discount_conversion_rate_pct") val discountConversionRatePct: String = "0.00",
     @SerializedName("active_deals_count") val activeDealsCount: Int,
     @SerializedName("total_discount_savings_offered") val totalDiscountSavingsOffered: String,
     @SerializedName("monthly_sales") val monthlySales: List<SellerMonthlySaleDto>,
@@ -136,21 +149,31 @@ data class DealDto(
     @SerializedName("inventory_id") val inventoryId: String,
     @SerializedName("batch_id") val batchId: String,
     @SerializedName("batch_number") val batchNumber: String,
+    @SerializedName("category_id") val categoryId: String? = null,
     @SerializedName("category_name") val categoryName: String? = null,
     val title: String,
     val description: String? = null,
+    @SerializedName("image_url") val imageUrl: String? = null,
     @SerializedName("original_price") val originalPrice: String,
     @SerializedName("discount_percentage") val discountPercentage: String,
     @SerializedName("discounted_price") val discountedPrice: String,
     @SerializedName("available_quantity") val availableQuantity: String,
     @SerializedName("expiry_date") val expiryDate: String,
     @SerializedName("days_until_expiry") val daysUntilExpiry: Int,
+    @SerializedName("valid_from") val validFrom: String? = null,
     @SerializedName("valid_until") val validUntil: String,
     @SerializedName("fulfillment_type") val fulfillmentType: String,
     val status: String,
     @SerializedName("deactivation_reason") val deactivationReason: String? = null,
     @SerializedName("distance_km") val distanceKm: Double? = null,
-    @SerializedName("is_favorite") val isFavorite: Boolean = false
+    @SerializedName("is_favorite") val isFavorite: Boolean = false,
+    @SerializedName("views_count") val viewsCount: Int = 0,
+    @SerializedName("saves_count") val savesCount: Int = 0,
+    @SerializedName("recommended_discount_pct") val recommendedDiscountPct: String? = null,
+    @SerializedName("seller_latitude") val sellerLatitude: Double? = null,
+    @SerializedName("seller_longitude") val sellerLongitude: Double? = null,
+    @SerializedName("savings_amount") val savingsAmount: String? = null,
+    @SerializedName("risk_level") val riskLevel: String? = null
 )
 
 data class DealCreateRequest(
