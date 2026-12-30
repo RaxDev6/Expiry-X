@@ -15,6 +15,7 @@ from app.api.v1 import (
     privacy,
     products,
     profiles,
+    recognition,
     sellers,
     uploads,
     ws,
@@ -37,4 +38,5 @@ api_router.include_router(analytics.router)
 api_router.include_router(privacy.router)
 api_router.include_router(admin.router)
 api_router.include_router(uploads.router)
+api_router.include_router(recognition.router)
 api_router.include_router(ws.router)

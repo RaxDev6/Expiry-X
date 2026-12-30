@@ -97,6 +97,7 @@ class ConsumerViewModel @Inject constructor(
     }
 
     fun saveProduct(request: ConsumerProductRequest, existingId: String? = null) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, savedSuccess = false)
             val res = if (existingId == null) {
@@ -105,12 +106,16 @@ class ConsumerViewModel @Inject constructor(
                 consumerRepository.updateProduct(existingId, request)
             }
             when (res) {
-                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    selectedProduct = res.data,
-                    savedSuccess = true,
-                    message = "Product saved"
-                )
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        selectedProduct = res.data,
+                        savedSuccess = true,
+                        message = "Product saved"
+                    )
+                    loadDashboard()
+                    loadProducts()
+                }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     error = res.message
@@ -142,10 +147,22 @@ class ConsumerViewModel @Inject constructor(
     }
 
     fun deleteProduct(id: String, onDeleted: () -> Unit) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             when (val res = consumerRepository.deleteProduct(id)) {
-                is NetworkResult.Success -> onDeleted()
-                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        products = _uiState.value.products.filterNot { it.id == id }
+                    )
+                    loadDashboard()
+                    onDeleted()
+                }
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = res.message
+                )
             }
         }
     }
@@ -379,6 +396,7 @@ class DiscoverViewModel @Inject constructor(
                         isLoading = false,
                         selectedDeal = res.data
                     )
+                    launch { dealRepository.trackRecentlyViewed(id) }
                 }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -407,6 +425,7 @@ class DiscoverViewModel @Inject constructor(
     }
 
     fun placeOrder(dealId: String, qty: String, fulfillmentType: String = "pickup") {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, message = null)
             when (val res = dealRepository.createOrder(OrderCreateRequest(dealId, qty, fulfillmentType))) {
@@ -416,6 +435,7 @@ class DiscoverViewModel @Inject constructor(
                         message = "Reservation placed (#${res.data.id.take(8)}). Seller will confirm shortly."
                     )
                     loadDeal(dealId)
+                    loadOrders()
                 }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(
                     isLoading = false,

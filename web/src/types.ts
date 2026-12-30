@@ -249,3 +249,150 @@ export interface AuthStateResponse {
   profiles: UserProfile[];
   user: AuthUser;
 }
+
+export type ExpiryStatus = "fresh" | "expiring_soon" | "expiring_today" | "expired";
+
+export interface ConsumerProduct {
+  id: string;
+  name: string;
+  brand?: string | null;
+  category_id?: string | null;
+  category?: Category | null;
+  purchase_date?: string | null;
+  expiry_date: string;
+  quantity: string;
+  unit: string;
+  storage_location?: string | null;
+  estimated_value?: string | null;
+  image_url?: string | null;
+  barcode?: string | null;
+  notes?: string | null;
+  outcome: string;
+  days_until_expiry: number;
+  expiry_status: ExpiryStatus;
+}
+
+export interface UpcomingReminderItem {
+  product_id: string;
+  product_name: string;
+  expiry_date: string;
+  days_until_expiry: number;
+  expiry_status: ExpiryStatus;
+  category_name?: string | null;
+}
+
+export interface ConsumerDashboard {
+  greeting_name: string;
+  total_tracked: number;
+  expiring_soon: number;
+  expiring_today: number;
+  expired: number;
+  consumed_count: number;
+  recently_added: ConsumerProduct[];
+  upcoming_reminders: UpcomingReminderItem[];
+}
+
+export interface SellerInventoryItem {
+  id: string;
+  name: string;
+  brand?: string | null;
+  category_id?: string | null;
+  category?: Category | null;
+  sku?: string | null;
+  barcode?: string | null;
+  unit: string;
+  image_url?: string | null;
+  low_stock_threshold: string;
+  total_quantity: string;
+  batch_count: number;
+  earliest_expiry_date?: string | null;
+}
+
+export interface InventoryActivityItem {
+  id: string;
+  inventory_id: string;
+  inventory_name?: string | null;
+  batch_number?: string | null;
+  event_type: string;
+  quantity_delta: string;
+  revenue_impact: string;
+  note?: string | null;
+  created_at: string;
+}
+
+export interface SellerDashboard {
+  business_name: string;
+  verification_status: string;
+  total_products: number;
+  total_inventory_quantity: string;
+  expiring_batches: number;
+  expired_stock_batches: number;
+  low_stock_products: number;
+  active_listings: number;
+  near_expiry_deals: number;
+  estimated_inventory_value: string;
+  unread_notifications: number;
+  recently_added: SellerInventoryItem[];
+  recent_activity: InventoryActivityItem[];
+}
+
+export interface NotificationItem {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface NotificationPreference {
+  push_enabled: boolean;
+  reminder_days: number[];
+  daily_digest_enabled: boolean;
+  deal_updates_enabled: boolean;
+  nearby_deals_enabled?: boolean;
+  saved_offer_alerts_enabled?: boolean;
+  inventory_warnings_enabled?: boolean;
+  deal_radius_km?: number;
+}
+
+export interface AdminPlatformStats {
+  total_users: number;
+  total_consumers: number;
+  total_sellers: number;
+  pending_seller_verifications: number;
+  suspended_accounts: number;
+  total_consumer_products: number;
+  total_seller_inventory_items: number;
+  active_deals: number;
+  open_reports: number;
+  total_orders: number;
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  role: UserRole;
+  status: string;
+  display_name: string;
+  business_name?: string | null;
+  verification_status?: string | null;
+  created_at: string;
+}
+
+export interface ProductReportItem {
+  id: string;
+  deal_title?: string | null;
+  reason: string;
+  details?: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}

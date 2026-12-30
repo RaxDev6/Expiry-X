@@ -1,47 +1,33 @@
 /**
- * Deterministic product & category photography mapper for ExpiryX.
- * Always preserves a product's original image_url when present.
- * Uses stable pinned studio photography URLs (auto=format serves WebP/AVIF).
+ * Deterministic product & category photography mapper matching Android ProductImageMapper.kt.
+ * Always preserves a product's original imageUrl when provided.
  */
 
 const Q = "?auto=format&fit=crop&w=800&q=80";
 
 const PRODUCT_PHOTOS = {
-  // Fruits & vegetables
   apples: `https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6${Q}`,
   bananas: `https://images.unsplash.com/photo-1571771894821-ce9b6c11b08e${Q}`,
   spinach: `https://images.unsplash.com/photo-1576045057995-568f588f82fb${Q}`,
   tomatoes: `https://images.unsplash.com/photo-1546470427-e26264be0b11${Q}`,
   produce: `https://images.unsplash.com/photo-1610832958506-aa56368176cf${Q}`,
-
-  // Dairy & bakery
   milk: `https://images.unsplash.com/photo-1550583724-b2692b85b150${Q}`,
   yogurt: `https://images.unsplash.com/photo-1488477181946-6428a0291777${Q}`,
   cheese: `https://images.unsplash.com/photo-1486297678162-eb2a19b0a32d${Q}`,
   eggs: `https://images.unsplash.com/photo-1582722872445-44dc5f7e3c8f${Q}`,
   bread: `https://images.unsplash.com/photo-1509440159596-0249088772ff${Q}`,
   bagels: `https://images.unsplash.com/photo-1585478259715-876acc5be8eb${Q}`,
-
-  // Packaged food & snacks
   chips: `https://images.unsplash.com/photo-1566478989037-eec170784d0b${Q}`,
   pasta: `https://images.unsplash.com/photo-1551462147-ff29053bfc14${Q}`,
   cereal: `https://images.unsplash.com/photo-1521483451569-e33803c0330c${Q}`,
   pantry: `https://images.unsplash.com/photo-1584473457406-6240486418e9${Q}`,
-
-  // Beverages
   juice: `https://images.unsplash.com/photo-1600271886742-f049cd451bba${Q}`,
   coffee: `https://images.unsplash.com/photo-1509042239860-f550ce710b93${Q}`,
   water: `https://images.unsplash.com/photo-1548839140-29a749e1cf4d${Q}`,
   tea: `https://images.unsplash.com/photo-1556679343-c7306c1976bc${Q}`,
-
-  // Personal care & cosmetics
   shampoo: `https://images.unsplash.com/photo-1535585209827-a15fcdbc4c2d${Q}`,
   skincare: `https://images.unsplash.com/photo-1556228578-0d85b1a4d571${Q}`,
-
-  // Household essentials
   household: `https://images.unsplash.com/photo-1585421514284-efb74c2b69ba${Q}`,
-
-  // Frozen food
   frozen: `https://images.unsplash.com/photo-1563805042-7684c019e1cb${Q}`,
 } as const;
 
@@ -80,24 +66,21 @@ const CATEGORY_RULES: Array<[RegExp, string]> = [
   [/frozen/i, PRODUCT_PHOTOS.frozen],
 ];
 
-export function resolveProductImage(options: {
-  imageUrl?: string | null;
-  name?: string | null;
-  category?: string | null;
-}): string {
-  if (options.imageUrl && /^https?:\/\//i.test(options.imageUrl)) {
-    return options.imageUrl;
+export function resolveProductImage(
+  name?: string | null,
+  category?: string | null,
+  imageUrl?: string | null
+): string {
+  if (imageUrl && /^https?:\/\//i.test(imageUrl)) {
+    return imageUrl;
   }
-
-  const name = options.name || "";
+  const n = name || "";
   for (const [pattern, url] of KEYWORD_RULES) {
-    if (pattern.test(name)) return url;
+    if (pattern.test(n)) return url;
   }
-
-  const category = options.category || "";
+  const c = category || "";
   for (const [pattern, url] of CATEGORY_RULES) {
-    if (pattern.test(category)) return url;
+    if (pattern.test(c)) return url;
   }
-
   return PRODUCT_PHOTOS.pantry;
 }

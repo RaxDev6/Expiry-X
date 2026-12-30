@@ -22,6 +22,47 @@ object LabelTextExtractor {
         RegexOption.IGNORE_CASE
     )
 
+    private val NET_QUANTITY_REGEX = Regex(
+        "(?:(?:NET\\s*(?:WT\\.?|WEIGHT|QTY\\.?|QUANTITY|VOL\\.?|VOLUME|CONTENTS?)\\s*[:\\-]?)\\s*)?" +
+            "(?<![A-Za-z0-9.])(\\d{1,5}(?:\\.\\d{1,2})?)\\s*" +
+            "(kg|kgs|g|gm|gms|grams?|mg|ml|l|ltr|ltrs|litres?|liters?|pcs|pieces?|pack|packs|sachets?|tabs?|tablets?|caps?|capsules?)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val CATEGORY_KEYWORDS: Map<String, List<String>> = mapOf(
+        "Medicines" to listOf(
+            "tablet", "tablets", "capsule", "capsules", "syrup", "paracetamol", "ibuprofen",
+            "ointment", "vitamin", "supplement", "antacid", "cough", "medicine", "rx",
+            "crocin", "dolo", "combiflam", "strepsils", "eno", "vicks", "cipla", "mankind"
+        ),
+        "Beverages" to listOf(
+            "milk", "juice", "tea", "coffee", "water", "soda", "cola", "drink", "beverage",
+            "lassi", "buttermilk", "shake", "nectar", "tropicana", "frooti", "maaza", "pepsi",
+            "sprite", "nescafe", "horlicks", "bournvita", "complan", "yakult"
+        ),
+        "Cosmetics" to listOf(
+            "serum", "lipstick", "foundation", "mascara", "eyeliner", "moisturizer", "sunscreen",
+            "cream", "lotion", "toner", "cleanser", "makeup", "skincare", "lakme", "loreal",
+            "garnier", "ponds", "nivea"
+        ),
+        "Personal care" to listOf(
+            "shampoo", "conditioner", "soap", "toothpaste", "toothbrush", "deodorant", "handwash",
+            "face wash", "body wash", "sanitizer", "colgate", "pepsodent", "dettol", "lifebuoy",
+            "dove", "lux", "vaseline"
+        ),
+        "Household" to listOf(
+            "detergent", "dishwash", "cleaner", "bleach", "disinfectant", "fabric softener",
+            "floor cleaner", "glass cleaner", "sponge", "toilet cleaner", "mosquito", "surface"
+        ),
+        "Food" to listOf(
+            "biscuit", "biscuits", "bread", "butter", "cheese", "paneer", "curd", "yogurt",
+            "noodles", "pasta", "rice", "flour", "atta", "oil", "ghee", "salt", "sugar", "spice",
+            "masala", "sauce", "ketchup", "jam", "honey", "chocolate", "chips", "snack", "namkeen",
+            "cereal", "oats", "dal", "maggi", "parle", "britannia", "aashirvaad", "haldiram",
+            "kissan", "knorr", "cadbury", "amul", "mdh", "everest", "fortune", "saffola"
+        )
+    )
+
     private val NOISE_LINE_REGEX = Regex(
         "\\b(?:MRP|M\\.?R\\.?P|MAX\\s*RETAIL|INCL\\.?\\s*OF|ALL\\s*TAXES|MFG|MFD|PKD|PKG|EXP|EXPIRY|USE\\s*BY|BEST\\s*BEFORE|" +
             "BATCH|B\\.?NO|LOT|FSSAI|LIC\\.?\\s*NO|LICENSE|NET\\s*WT|NET\\s*WEIGHT|NET\\s*QTY|VOLUME|INGREDIENTS|" +
@@ -63,6 +104,23 @@ object LabelTextExtractor {
         val dateSummary = ExpiryDateExtractor.extract(cleanedLines, today)
         val (mrp, mrpConf) = extractMrp(cleanedLines)
         val (brand, brandConf, productName, nameConf) = extractBrandAndName(cleanedLines)
+        val netQty = extractNetQuantity(cleanedLines)
+        val (suggestedCat, catConf) = inferCategory(productName, brand, rawText)
+        val bestBeforeDate = dateSummary.allCandidates.firstOrNull {
+            it.role == DateLabelRole.EXPIRY &&
+                it.sourceLabel?.contains("BEST", ignoreCase = true) == true
+        }?.date
+        val hasAmbiguous = dateSummary.unlabeledCandidates.isNotEmpty() ||
+            dateSummary.expiryCandidate?.confidence == ExtractionConfidence.MEDIUM &&
+            dateSummary.warnings.any { it.contains("confirm", ignoreCase = true) }
+
+        val overallScore = (
+            0.45f * confidenceScore(dateSummary.expiryCandidate?.confidence ?: ExtractionConfidence.NONE) +
+                0.20f * confidenceScore(nameConf) +
+                0.15f * confidenceScore(brandConf) +
+                0.10f * confidenceScore(dateSummary.mfgCandidate?.confidence ?: ExtractionConfidence.NONE) +
+                0.10f * confidenceScore(catConf)
+            ).coerceIn(0f, 1f)
 
         return LabelExtractionResult(
             productName = productName,
@@ -78,15 +136,80 @@ object LabelTextExtractor {
             expiryDateSource = dateSummary.expiryCandidate?.sourceLabel,
             expiryConfidence = dateSummary.expiryCandidate?.confidence ?: ExtractionConfidence.NONE,
             batchNumber = dateSummary.batchNumber,
+            netQuantity = netQty?.first,
+            netQuantityValue = netQty?.second,
+            netQuantityUnit = netQty?.third,
+            suggestedCategory = suggestedCat,
+            suggestedCategoryConfidence = catConf,
+            bestBeforeDate = bestBeforeDate,
             isExpiryComputedFromShelfLife = dateSummary.expiryCandidate?.isComputedFromShelfLife == true,
             dateConflictWarning = dateSummary.dateConflictWarning,
             isAlreadyExpired = dateSummary.isAlreadyExpired,
+            hasAmbiguousDates = hasAmbiguous,
+            overallConfidenceScore = overallScore,
             needsExpiryLabelConfirmation = dateSummary.needsExpiryLabelConfirmation,
             unlabeledDateCandidates = dateSummary.unlabeledCandidates,
             allDateCandidates = dateSummary.allCandidates,
             warnings = dateSummary.warnings,
             rawText = rawText
         )
+    }
+
+    private fun confidenceScore(c: ExtractionConfidence): Float = when (c) {
+        ExtractionConfidence.HIGH -> 0.92f
+        ExtractionConfidence.MEDIUM -> 0.68f
+        ExtractionConfidence.LOW -> 0.38f
+        ExtractionConfidence.NONE -> 0f
+    }
+
+    fun extractNetQuantity(lines: List<OcrLine>): Triple<String, String, String>? {
+        val unitMap = mapOf(
+            "g" to "g", "gm" to "g", "gms" to "g", "gram" to "g", "grams" to "g",
+            "kg" to "kg", "kgs" to "kg", "mg" to "mg", "ml" to "ml",
+            "l" to "L", "ltr" to "L", "ltrs" to "L", "litre" to "L", "litres" to "L", "liter" to "L", "liters" to "L",
+            "pcs" to "pcs", "piece" to "pcs", "pieces" to "pcs",
+            "pack" to "pack", "packs" to "pack",
+            "sachet" to "sachet", "sachets" to "sachet",
+            "tab" to "tablet", "tabs" to "tablet", "tablet" to "tablet", "tablets" to "tablet",
+            "cap" to "capsule", "caps" to "capsule", "capsule" to "capsule", "capsules" to "capsule"
+        )
+        val ordered = lines.sortedBy { line ->
+            if (Regex("NET\\s*(WT|WEIGHT|QTY|QUANTITY|VOL|CONTENT)", RegexOption.IGNORE_CASE).containsMatchIn(line.text)) 0 else 1
+        }
+        for (line in ordered) {
+            val match = NET_QUANTITY_REGEX.find(line.text) ?: continue
+            val valueStr = match.groupValues[1]
+            val value = try { BigDecimal(valueStr) } catch (_: Exception) { continue }
+            if (value <= BigDecimal.ZERO || value > BigDecimal("100000")) continue
+            val unit = unitMap[match.groupValues[2].lowercase()] ?: match.groupValues[2].lowercase()
+            return Triple("$valueStr $unit", valueStr, unit)
+        }
+        return null
+    }
+
+    fun inferCategory(
+        productName: String?,
+        brand: String?,
+        rawText: String
+    ): Pair<String?, ExtractionConfidence> {
+        val corpus = listOfNotNull(productName, brand, rawText).joinToString(" ").lowercase()
+        if (corpus.isBlank()) return null to ExtractionConfidence.NONE
+        var bestCategory: String? = null
+        var bestHits = 0
+        for ((catName, keywords) in CATEGORY_KEYWORDS) {
+            val hits = keywords.count { kw ->
+                Regex("(?<![a-z0-9])${Regex.escape(kw)}(?![a-z0-9])").containsMatchIn(corpus)
+            }
+            if (hits > bestHits) {
+                bestHits = hits
+                bestCategory = catName
+            }
+        }
+        return when {
+            bestCategory == null -> null to ExtractionConfidence.NONE
+            bestHits >= 2 -> bestCategory to ExtractionConfidence.MEDIUM
+            else -> bestCategory to ExtractionConfidence.LOW
+        }
     }
 
     fun extractMrp(lines: List<OcrLine>): Pair<String?, ExtractionConfidence> {

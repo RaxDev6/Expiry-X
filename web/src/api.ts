@@ -1,14 +1,24 @@
 import type {
   ActiveSession,
+  AdminPlatformStats,
+  AdminUserItem,
   AuthStateResponse,
   Category,
   ConsumerAnalytics,
+  ConsumerDashboard,
   ConsumerPreference,
+  ConsumerProduct,
   Deal,
   NearbyShop,
+  NotificationItem,
+  NotificationPreference,
+  PaginatedResponse,
   PersonalizedDeals,
+  ProductReportItem,
   SellerAnalytics,
+  SellerDashboard,
   SellerIntelligenceDashboard,
+  SellerInventoryItem,
   UserProfile,
 } from "./types";
 
@@ -85,9 +95,10 @@ async function apiFetch<T>(path: string, init: RequestInit = {}, retry = true): 
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const msg = body?.error?.message || `Request failed (${res.status})`;
+    const msg = body?.error?.message || body?.detail || `Request failed (${res.status})`;
     throw new Error(msg);
   }
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
@@ -220,4 +231,94 @@ export const api = {
       profiles: UserProfile[];
       user: { id: string; email: string; role: string; display_name?: string };
     }>(`/profiles/${profileId}/switch`, { method: "POST" }),
+  logout: (refresh_token: string | null) =>
+    apiFetch<{ message: string }>("/auth/logout", {
+      method: "POST",
+      body: JSON.stringify({ refresh_token }),
+    }),
+  firebaseSignIn: (id_token: string) =>
+    apiFetch<{
+      access_token: string;
+      refresh_token: string;
+      needs_role_selection?: boolean;
+      user: { id: string; email: string; role: string; display_name?: string };
+    }>("/auth/firebase", {
+      method: "POST",
+      body: JSON.stringify({
+        id_token,
+        timezone:
+          typeof Intl !== "undefined"
+            ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+            : "UTC",
+      }),
+    }),
+  getConsumerDashboard: () => apiFetch<ConsumerDashboard>("/consumer/dashboard"),
+  listConsumerProducts: (params: {
+    search?: string;
+    status?: string;
+    sort_by?: string;
+    page_size?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set("page_size", String(params.page_size ?? 100));
+    qs.set("sort_by", params.sort_by ?? "expiry_date");
+    qs.set("sort_dir", "asc");
+    if (params.search) qs.set("search", params.search);
+    if (params.status && params.status !== "all") qs.set("status", params.status);
+    return apiFetch<PaginatedResponse<ConsumerProduct>>(`/consumer/products?${qs.toString()}`);
+  },
+  createConsumerProduct: (payload: {
+    name: string;
+    expiry_date: string;
+    quantity: number;
+    unit?: string;
+    storage_location?: string;
+    category_name?: string;
+  }) =>
+    apiFetch<ConsumerProduct>("/consumer/products", {
+      method: "POST",
+      body: JSON.stringify({ unit: "unit", ...payload }),
+    }),
+  updateConsumerProduct: (
+    id: string,
+    payload: {
+      name?: string;
+      expiry_date?: string;
+      quantity?: number;
+      storage_location?: string | null;
+      outcome?: "consumed" | "expired_discarded";
+    }
+  ) =>
+    apiFetch<ConsumerProduct>(`/consumer/products/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteConsumerProduct: (id: string) =>
+    apiFetch<{ message: string }>(`/consumer/products/${id}`, { method: "DELETE" }),
+  getSellerDashboard: () => apiFetch<SellerDashboard>("/seller/dashboard"),
+  listSellerInventory: (search?: string) => {
+    const qs = new URLSearchParams({ page_size: "100" });
+    if (search) qs.set("search", search);
+    return apiFetch<PaginatedResponse<SellerInventoryItem>>(`/seller/inventory?${qs.toString()}`);
+  },
+  getNotifications: (unreadOnly = false) =>
+    apiFetch<PaginatedResponse<NotificationItem>>(
+      `/notifications?unread_only=${unreadOnly}&page_size=50`
+    ),
+  getUnreadNotificationCount: () =>
+    apiFetch<{ unread_count: number }>("/notifications/unread-count"),
+  markNotificationRead: (id: string) =>
+    apiFetch<NotificationItem>(`/notifications/${id}/read`, { method: "PUT" }),
+  markAllNotificationsRead: () =>
+    apiFetch<{ message: string }>("/notifications/read-all", { method: "POST" }),
+  getNotificationPreferences: () =>
+    apiFetch<NotificationPreference>("/notifications/preferences"),
+  updateNotificationPreferences: (payload: Partial<NotificationPreference>) =>
+    apiFetch<NotificationPreference>("/notifications/preferences", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  getAdminStats: () => apiFetch<AdminPlatformStats>("/admin/stats"),
+  listAdminUsers: () => apiFetch<AdminUserItem[]>("/admin/users"),
+  listAdminReports: () => apiFetch<ProductReportItem[]>("/admin/reports"),
 };

@@ -170,6 +170,7 @@ class SellerProfileViewModel @Inject constructor(
 fun SellerProfileScreen(
     onOpenActivity: () -> Unit = {},
     onOpenBulkImport: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
     onLoggedOut: () -> Unit,
     viewModel: SellerProfileViewModel = hiltViewModel()
 ) {
@@ -372,6 +373,14 @@ fun SellerProfileScreen(
                     leadingContent = { Icon(Icons.Outlined.History, contentDescription = null) },
                     trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
                     modifier = Modifier.clickable(onClick = onOpenActivity)
+                )
+                HorizontalDivider()
+                ListItem(
+                    headlineContent = { Text("Alerts & Notifications") },
+                    supportingContent = { Text("Expiry warnings, order updates & deal alerts") },
+                    leadingContent = { Icon(Icons.Outlined.Notifications, contentDescription = null) },
+                    trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+                    modifier = Modifier.clickable(onClick = onOpenNotifications)
                 )
             }
 

@@ -237,10 +237,8 @@ object IndianDateParser {
             if (sepChar == '.' && rawYear.length == 2) {
                 val prefix = text.substring(0, m.range.first).trimEnd().takeLast(12).uppercase()
                 val suffix = text.substring(m.range.last + 1).trimStart().take(4).uppercase()
-                if (!allowCompactDigits && (
-                        prefix.endsWith("RS.") || prefix.endsWith("RS") || prefix.endsWith("INR") ||
-                            prefix.endsWith("₹") || prefix.contains("MRP") || prefix.contains("M.R.P")
-                        )
+                if (prefix.endsWith("RS.") || prefix.endsWith("RS") || prefix.endsWith("INR") ||
+                    prefix.endsWith("₹") || prefix.contains("MRP") || prefix.contains("M.R.P")
                 ) {
                     continue
                 }

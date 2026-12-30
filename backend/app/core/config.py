@@ -43,6 +43,8 @@ class Settings(BaseSettings):
 
     upload_dir: str = "./uploads"
     max_upload_size_mb: int = 5
+    external_barcode_lookup_enabled: bool = True
+    external_barcode_timeout_seconds: float = 3.0
 
     scheduler_enabled: bool = True
     expiry_check_interval_minutes: int = 60

@@ -1,27 +1,176 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, clearSession, getStoredToken, getWsUrl, saveSession } from "./api";
+import {
+  IconAdd,
+  IconAnalytics,
+  IconBell,
+  IconCalendar,
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconClose,
+  IconDashboard,
+  IconDirections,
+  IconDownload,
+  IconHeart,
+  IconHome,
+  IconInbox,
+  IconInventory,
+  IconLocation,
+  IconLogout,
+  IconMoon,
+  IconPerson,
+  IconRefresh,
+  IconSearch,
+  IconShield,
+  IconSparkles,
+  IconStorefront,
+  IconSun,
+  IconSwitch,
+  IconTag,
+  IconTrash,
+} from "./components/Icons";
+import { resolveProductImage } from "./productImages";
 import type {
   ActiveSession,
+  AdminPlatformStats,
+  AdminUserItem,
   Category,
   ConsumerAnalytics,
+  ConsumerDashboard,
   ConsumerPreference,
+  ConsumerProduct,
   Deal,
   DiscountRecommendation,
   NearbyShop,
+  NotificationItem,
+  NotificationPreference,
   PersonalizedDeals,
+  ProductReportItem,
   SellerAnalytics,
+  SellerDashboard,
   SellerIntelligenceDashboard,
+  SellerInventoryItem,
   UserProfile,
 } from "./types";
 
-type View = "deals" | "for-you" | "shops" | "saved" | "seller-intel" | "analytics" | "privacy";
+type View =
+  | "consumer-home"
+  | "consumer-products"
+  | "consumer-calendar"
+  | "deals"
+  | "for-you"
+  | "shops"
+  | "saved"
+  | "seller-dashboard"
+  | "seller-inventory"
+  | "seller-intel"
+  | "seller-deals"
+  | "admin-dashboard"
+  | "notifications"
+  | "analytics"
+  | "privacy";
+
+type ThemeMode = "system" | "light" | "dark";
+
+interface NavItem {
+  id: View;
+  label: string;
+  shortLabel: string;
+  icon: (active: boolean) => ReactNode;
+}
+
+function formatDaysLabel(days: number): string {
+  if (days < 0) return `${Math.abs(days)}d ago`;
+  if (days === 0) return "Today";
+  if (days === 1) return "1d left";
+  return `${days}d left`;
+}
+
+function ExpiryStatusBadge({ days, status }: { days?: number; status?: string }) {
+  const s = status?.toLowerCase();
+  let cls = "status-fresh";
+  let label = "Fresh";
+
+  if (s === "expired" || (typeof days === "number" && days < 0)) {
+    cls = "status-expired";
+    label = typeof days === "number" && days < 0 ? `${Math.abs(days)}d ago` : "Expired";
+  } else if (s === "expiring_today" || days === 0) {
+    cls = "status-today";
+    label = "Today";
+  } else if (s === "expiring_soon" || (typeof days === "number" && days <= 5)) {
+    cls = "status-soon";
+    label = typeof days === "number" ? formatDaysLabel(days) : "Expiring soon";
+  } else if (s === "inactive") {
+    cls = "status-neutral";
+    label = "Inactive";
+  } else if (s === "sold_out") {
+    cls = "status-neutral";
+    label = "Sold out";
+  } else if (s === "active") {
+    cls = "status-fresh";
+    label = "Active";
+  } else if (typeof days === "number") {
+    label = formatDaysLabel(days);
+  }
+
+  return <span className={`status-pill ${cls}`}>{label}</span>;
+}
+
+function SimpleBarChart({
+  items,
+}: {
+  items: { label: string; value: number; display: string }[];
+}) {
+  if (items.length === 0) return null;
+  const maxVal = Math.max(1, ...items.map((i) => i.value));
+  return (
+    <div className="bar-chart">
+      {items.map((item) => (
+        <div key={item.label} className="bar-chart-row">
+          <span className="bar-chart-label" title={item.label}>
+            {item.label}
+          </span>
+          <div className="bar-chart-track">
+            <div
+              className="bar-chart-fill"
+              style={{ width: `${Math.min(100, Math.max(0, (item.value / maxVal) * 100))}%` }}
+            />
+          </div>
+          <span className="bar-chart-value">{item.display}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function applyThemeMode(mode: ThemeMode) {
+  const prefersDark =
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const isDark = mode === "dark" || (mode === "system" && prefersDark);
+  document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+  document.documentElement.classList.toggle("dark", isDark);
+}
+
+function defaultViewForRole(r: string | null): View {
+  if (r === "seller") return "seller-dashboard";
+  if (r === "admin") return "admin-dashboard";
+  if (r === "consumer") return "consumer-home";
+  return "deals";
+}
 
 export default function App() {
   const [role, setRole] = useState<string | null>(() => localStorage.getItem("expiryx_role"));
   const [email, setEmail] = useState<string | null>(() => localStorage.getItem("expiryx_email"));
   const [view, setView] = useState<View>(() =>
-    localStorage.getItem("expiryx_role") === "seller" ? "seller-intel" : "deals"
+    defaultViewForRole(localStorage.getItem("expiryx_role"))
   );
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem("expiryx_theme_mode");
+    return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
+  });
+
   const [categories, setCategories] = useState<Category[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [shops, setShops] = useState<NearbyShop[]>([]);
@@ -32,7 +181,32 @@ export default function App() {
     search_radius_km: 10,
   });
   const [sellerIntel, setSellerIntel] = useState<SellerIntelligenceDashboard | null>(null);
+  const [sellerDashboard, setSellerDashboard] = useState<SellerDashboard | null>(null);
+  const [sellerInventory, setSellerInventory] = useState<SellerInventoryItem[]>([]);
+  const [invSearch, setInvSearch] = useState("");
   const [sellerDeals, setSellerDeals] = useState<Deal[]>([]);
+  const [sellerDealFilter, setSellerDealFilter] = useState("all");
+  const [consumerDashboard, setConsumerDashboard] = useState<ConsumerDashboard | null>(null);
+  const [consumerProducts, setConsumerProducts] = useState<ConsumerProduct[]>([]);
+  const [productSearch, setProductSearch] = useState("");
+  const [productStatusFilter, setProductStatusFilter] = useState("all");
+  const [showAddProduct, setShowAddProduct] = useState(false);
+  const [newProdName, setNewProdName] = useState("");
+  const [newProdExpiry, setNewProdExpiry] = useState("");
+  const [newProdQty, setNewProdQty] = useState("1");
+  const [newProdStorage, setNewProdStorage] = useState("");
+  const [calendarCursor, setCalendarCursor] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPreference | null>(null);
+  const [adminStats, setAdminStats] = useState<AdminPlatformStats | null>(null);
+  const [adminUsers, setAdminUsers] = useState<AdminUserItem[]>([]);
+  const [adminReports, setAdminReports] = useState<ProductReportItem[]>([]);
   const [consumerAnalytics, setConsumerAnalytics] = useState<ConsumerAnalytics | null>(null);
   const [sellerAnalytics, setSellerAnalytics] = useState<SellerAnalytics | null>(null);
   const [rangeDays, setRangeDays] = useState<number | null>(null);
@@ -51,6 +225,7 @@ export default function App() {
   const [sortBy, setSortBy] = useState("discount");
   const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+  const [loadingDeals, setLoadingDeals] = useState(true);
 
   const [selectedDeal, setSelectedDeal] = useState<Deal | null>(null);
   const [reserveQty, setReserveQty] = useState("1");
@@ -67,6 +242,16 @@ export default function App() {
   const effectiveLat = coords?.lat ?? prefs.manual_latitude ?? undefined;
   const effectiveLon = coords?.lon ?? prefs.manual_longitude ?? undefined;
 
+  useEffect(() => {
+    applyThemeMode(themeMode);
+    localStorage.setItem("expiryx_theme_mode", themeMode);
+    if (themeMode !== "system") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => applyThemeMode("system");
+    mq.addEventListener("change", listener);
+    return () => mq.removeEventListener("change", listener);
+  }, [themeMode]);
+
   const flash = (text: string, error = false) => {
     setNotice({ text, error });
     window.setTimeout(() => setNotice(null), 4000);
@@ -78,6 +263,7 @@ export default function App() {
   }, [search]);
 
   const loadDeals = useCallback(async () => {
+    setLoadingDeals(true);
     try {
       const res = await api.discoverDeals({
         search: debouncedSearch || undefined,
@@ -89,6 +275,8 @@ export default function App() {
       setDeals(res.items);
     } catch (e) {
       flash((e as Error).message, true);
+    } finally {
+      setLoadingDeals(false);
     }
   }, [debouncedSearch, categoryId, sortBy, effectiveLat, effectiveLon]);
 
@@ -132,9 +320,77 @@ export default function App() {
   const loadSellerData = useCallback(async () => {
     if (role !== "seller") return;
     try {
-      const [intel, list] = await Promise.all([api.getSellerIntelligence(), api.getSellerDeals()]);
+      const [dash, inv, intel, list] = await Promise.all([
+        api.getSellerDashboard(),
+        api.listSellerInventory(invSearch.trim() || undefined),
+        api.getSellerIntelligence(),
+        api.getSellerDeals(),
+      ]);
+      setSellerDashboard(dash);
+      setSellerInventory(inv.items || []);
       setSellerIntel(intel);
       setSellerDeals(list);
+    } catch (e) {
+      flash((e as Error).message, true);
+    }
+  }, [role, invSearch]);
+
+  const loadConsumerDashboard = useCallback(async () => {
+    if (role !== "consumer") return;
+    try {
+      setConsumerDashboard(await api.getConsumerDashboard());
+    } catch (e) {
+      flash((e as Error).message, true);
+    }
+  }, [role]);
+
+  const loadConsumerProducts = useCallback(async () => {
+    if (role !== "consumer") return;
+    try {
+      const res = await api.listConsumerProducts({
+        search: productSearch.trim() || undefined,
+        status: productStatusFilter,
+      });
+      setConsumerProducts(res.items || []);
+    } catch (e) {
+      flash((e as Error).message, true);
+    }
+  }, [role, productSearch, productStatusFilter]);
+
+  const loadNotifications = useCallback(async () => {
+    if (!role) return;
+    try {
+      const [list, cnt] = await Promise.all([
+        api.getNotifications(notifUnreadOnly),
+        api.getUnreadNotificationCount(),
+      ]);
+      setNotifications(list.items || []);
+      setUnreadCount(cnt.unread_count || 0);
+    } catch (e) {
+      flash((e as Error).message, true);
+    }
+  }, [role, notifUnreadOnly]);
+
+  const loadNotifPrefs = useCallback(async () => {
+    if (!role) return;
+    try {
+      setNotifPrefs(await api.getNotificationPreferences());
+    } catch {
+      // non-blocking
+    }
+  }, [role]);
+
+  const loadAdminData = useCallback(async () => {
+    if (role !== "admin") return;
+    try {
+      const [stats, users, reports] = await Promise.all([
+        api.getAdminStats(),
+        api.listAdminUsers(),
+        api.listAdminReports(),
+      ]);
+      setAdminStats(stats);
+      setAdminUsers(users);
+      setAdminReports(reports);
     } catch (e) {
       flash((e as Error).message, true);
     }
@@ -165,12 +421,49 @@ export default function App() {
   }, [loadDeals]);
 
   useEffect(() => {
+    if (view === "consumer-home") loadConsumerDashboard();
+    if (view === "consumer-products" || view === "consumer-calendar") loadConsumerProducts();
     if (view === "shops") loadShops();
     if (view === "for-you" || view === "saved") loadConsumerExtras();
-    if (view === "seller-intel") loadSellerData();
+    if (
+      view === "seller-dashboard" ||
+      view === "seller-inventory" ||
+      view === "seller-intel" ||
+      view === "seller-deals"
+    ) {
+      loadSellerData();
+    }
+    if (view === "admin-dashboard") loadAdminData();
+    if (view === "notifications") loadNotifications();
     if (view === "analytics") loadAnalytics();
-    if (view === "privacy") loadPrivacy();
-  }, [view, loadShops, loadConsumerExtras, loadSellerData, loadAnalytics, loadPrivacy]);
+    if (view === "privacy") {
+      loadPrivacy();
+      loadNotifPrefs();
+    }
+  }, [
+    view,
+    loadConsumerDashboard,
+    loadConsumerProducts,
+    loadShops,
+    loadConsumerExtras,
+    loadSellerData,
+    loadAdminData,
+    loadNotifications,
+    loadNotifPrefs,
+    loadAnalytics,
+    loadPrivacy,
+  ]);
+
+  useEffect(() => {
+    if (!role) {
+      setUnreadCount(0);
+      return;
+    }
+    api
+      .getUnreadNotificationCount()
+      .then((res) => setUnreadCount(res.unread_count || 0))
+      .catch(() => undefined);
+  }, [role]);
 
   // Real-time WebSocket sync across web & Android
   useEffect(() => {
@@ -194,6 +487,19 @@ export default function App() {
   }, [loadDeals, loadSellerData, loadConsumerExtras, loadAnalytics, role, view]);
 
   useEffect(() => {
+    if (role !== "consumer") return;
+    const token = getStoredToken();
+    if (!token) return;
+    const ws = new WebSocket(getWsUrl("/ws/consumer", token));
+    ws.onmessage = () => {
+      loadConsumerDashboard();
+      loadConsumerProducts();
+      loadNotifications();
+    };
+    return () => ws.close();
+  }, [role, loadConsumerDashboard, loadConsumerProducts, loadNotifications]);
+
+  useEffect(() => {
     if (role !== "seller") return;
     const token = getStoredToken();
     if (!token) return;
@@ -203,13 +509,142 @@ export default function App() {
         const msg = JSON.parse(event.data);
         if (["order_created", "intelligence_refreshed"].includes(msg.event)) {
           loadSellerData();
+          loadNotifications();
         }
       } catch {
         // ignore
       }
     };
     return () => ws.close();
-  }, [role, loadSellerData]);
+  }, [role, loadSellerData, loadNotifications]);
+
+  const navItems: NavItem[] = useMemo(() => {
+    if (role === "admin") {
+      return [
+        { id: "admin-dashboard", label: "Admin Dashboard", shortLabel: "Admin", icon: () => <IconShield size={20} /> },
+        { id: "deals", label: "Marketplace", shortLabel: "Discover", icon: () => <IconTag size={20} /> },
+        { id: "notifications", label: "Alerts", shortLabel: "Alerts", icon: () => <IconBell size={20} /> },
+        { id: "privacy", label: "Profile & Settings", shortLabel: "Profile", icon: () => <IconPerson size={20} /> },
+      ];
+    }
+    if (role === "seller") {
+      return [
+        { id: "seller-dashboard", label: "Dashboard", shortLabel: "Dashboard", icon: () => <IconDashboard size={20} /> },
+        { id: "seller-inventory", label: "Inventory", shortLabel: "Inventory", icon: () => <IconInventory size={20} /> },
+        { id: "seller-intel", label: "Intelligence", shortLabel: "Intel", icon: () => <IconSparkles size={20} /> },
+        { id: "seller-deals", label: "My Deals", shortLabel: "Deals", icon: () => <IconTag size={20} /> },
+        { id: "analytics", label: "Analytics", shortLabel: "Analytics", icon: () => <IconAnalytics size={20} /> },
+        { id: "notifications", label: "Alerts", shortLabel: "Alerts", icon: () => <IconBell size={20} /> },
+        { id: "privacy", label: "Profile & Settings", shortLabel: "Profile", icon: () => <IconPerson size={20} /> },
+      ];
+    }
+    if (role === "consumer") {
+      return [
+        { id: "consumer-home", label: "Home", shortLabel: "Home", icon: () => <IconHome size={20} /> },
+        { id: "consumer-products", label: "Products", shortLabel: "Products", icon: () => <IconInventory size={20} /> },
+        { id: "deals", label: "Discover", shortLabel: "Discover", icon: () => <IconTag size={20} /> },
+        { id: "notifications", label: "Alerts", shortLabel: "Alerts", icon: () => <IconBell size={20} /> },
+        { id: "consumer-calendar", label: "Calendar", shortLabel: "Calendar", icon: () => <IconCalendar size={20} /> },
+        { id: "shops", label: "Nearby Shops", shortLabel: "Shops", icon: () => <IconStorefront size={20} /> },
+        { id: "for-you", label: "For You", shortLabel: "For You", icon: () => <IconSparkles size={20} /> },
+        {
+          id: "saved",
+          label: savedDeals.length > 0 ? `Saved (${savedDeals.length})` : "Saved",
+          shortLabel: "Saved",
+          icon: (active) => <IconHeart size={20} filled={active} />,
+        },
+        { id: "analytics", label: "Analytics", shortLabel: "Analytics", icon: () => <IconAnalytics size={20} /> },
+        { id: "privacy", label: "Profile & Settings", shortLabel: "Profile", icon: () => <IconPerson size={20} /> },
+      ];
+    }
+    return [
+      { id: "deals", label: "Smart Deals", shortLabel: "Discover", icon: () => <IconTag size={20} /> },
+      { id: "shops", label: "Nearby Shops", shortLabel: "Shops", icon: () => <IconStorefront size={20} /> },
+    ];
+  }, [role, savedDeals.length]);
+
+  const mobileNavItems = useMemo(() => {
+    if (role === "consumer") {
+      return navItems.filter((n) =>
+        ["consumer-home", "consumer-products", "deals", "notifications", "privacy"].includes(n.id)
+      );
+    }
+    if (role === "seller") {
+      return navItems.filter((n) =>
+        ["seller-dashboard", "seller-inventory", "seller-intel", "seller-deals", "privacy"].includes(n.id)
+      );
+    }
+    return navItems.slice(0, 5);
+  }, [navItems, role]);
+
+  const pageTitle: Record<View, { title: string; subtitle: string }> = {
+    "consumer-home": {
+      title: consumerDashboard?.greeting_name
+        ? `Hello, ${consumerDashboard.greeting_name}`
+        : "ExpiryX",
+      subtitle: "Here is what needs your attention today",
+    },
+    "consumer-products": {
+      title: "My Products",
+      subtitle: "Search, filter, and manage everything you track",
+    },
+    "consumer-calendar": {
+      title: "Expiry Calendar",
+      subtitle: "Select a date to inspect expiring items",
+    },
+    deals: {
+      title: "Smart Deals",
+      subtitle: coords
+        ? "Location active · Verified seller discounts"
+        : "Near-expiry offers synced from active inventory",
+    },
+    shops: {
+      title: "Nearby Shops",
+      subtitle: "Verified local stores with active offers",
+    },
+    "for-you": {
+      title: "For You",
+      subtitle: "Tailored picks based on your preferences",
+    },
+    saved: {
+      title: "Saved Deals",
+      subtitle: "Tracked across web and Android",
+    },
+    "seller-dashboard": {
+      title: sellerDashboard?.business_name || "Seller Dashboard",
+      subtitle: sellerDashboard
+        ? `Verification: ${sellerDashboard.verification_status}`
+        : "Overview of stock, expiry risk, and listings",
+    },
+    "seller-inventory": {
+      title: "Inventory",
+      subtitle: "Batch-level expiry tracking synced with Android",
+    },
+    "seller-intel": {
+      title: "Expiry Intelligence",
+      subtitle: "Risk classification & smart discount suggestions",
+    },
+    "seller-deals": {
+      title: "My Deals",
+      subtitle: "Manage active near-expiry listings",
+    },
+    "admin-dashboard": {
+      title: "Admin Dashboard",
+      subtitle: "Platform overview, users, and moderation",
+    },
+    notifications: {
+      title: "Notifications",
+      subtitle: "Duplicate-free alerts synced across devices",
+    },
+    analytics: {
+      title: role === "seller" ? "Seller Analytics" : "Consumer Analytics",
+      subtitle: "Live metrics synced with your account",
+    },
+    privacy: {
+      title: "Profile & Settings",
+      subtitle: email || "Manage appearance, sessions, and data",
+    },
+  };
 
   const requestLocation = () => {
     if (!navigator.geolocation) {
@@ -226,6 +661,11 @@ export default function App() {
     );
   };
 
+  const cycleQuickTheme = () => {
+    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+    setThemeMode(isDark ? "light" : "dark");
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -234,21 +674,57 @@ export default function App() {
       setRole(res.user.role);
       setEmail(res.user.email);
       setShowAuth(false);
-      setView(res.user.role === "seller" ? "seller-intel" : "deals");
+      setView(defaultViewForRole(res.user.role));
       flash(`Signed in as ${res.user.email}`);
     } catch (err) {
       flash((err as Error).message, true);
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    const refresh = localStorage.getItem("expiryx_refresh_token");
+    if (getStoredToken()) {
+      await api.logout(refresh).catch(() => undefined);
+    }
     clearSession();
     setRole(null);
     setEmail(null);
     setSellerIntel(null);
+    setSellerDashboard(null);
+    setSellerInventory([]);
+    setConsumerDashboard(null);
+    setConsumerProducts([]);
+    setAdminStats(null);
+    setAdminUsers([]);
+    setAdminReports([]);
+    setNotifications([]);
+    setUnreadCount(0);
     setPersonalized(null);
     setSavedDeals([]);
     setView("deals");
+  };
+
+  const handleAddConsumerProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProdName.trim() || !newProdExpiry) return;
+    try {
+      await api.createConsumerProduct({
+        name: newProdName.trim(),
+        expiry_date: newProdExpiry,
+        quantity: Math.max(1, Number(newProdQty) || 1),
+        storage_location: newProdStorage.trim() || undefined,
+      });
+      setNewProdName("");
+      setNewProdExpiry("");
+      setNewProdQty("1");
+      setNewProdStorage("");
+      setShowAddProduct(false);
+      flash("Product added.");
+      loadConsumerProducts();
+      loadConsumerDashboard();
+    } catch (err) {
+      flash((err as Error).message, true);
+    }
   };
 
   const handleToggleFav = async (dealId: string) => {
@@ -307,582 +783,1740 @@ export default function App() {
     }
   };
 
-  const renderDealCard = (deal: Deal) => (
-    <article key={deal.id} className="card card-interactive">
-      {deal.image_url ? (
-        <img className="deal-img" src={deal.image_url} alt={deal.title} loading="lazy" />
-      ) : (
-        <div className="deal-img">{deal.category_name || "Near-expiry offer"}</div>
-      )}
-      <div className="row-between">
-        <span className="pill">{Math.round(Number(deal.discount_percentage))}% OFF</span>
-        <span
-          className={`pill ${
-            deal.days_until_expiry <= 2
-              ? "pill-danger"
-              : deal.days_until_expiry <= 5
-              ? "pill-warn"
-              : "pill-fresh"
-          }`}
-        >
-          {deal.days_until_expiry === 0
-            ? "Expires today"
-            : `${deal.days_until_expiry}d left`}
-        </span>
-      </div>
-      <div>
-        <strong>{deal.title}</strong>
-        <div className="subtitle">
-          {deal.seller_name}
-          {deal.seller_verified ? " · Verified" : ""}
-          {deal.distance_km != null ? ` · ${deal.distance_km} km` : ""}
-        </div>
-      </div>
-      <div className="price-row">
-        <span className="price-new">${deal.discounted_price}</span>
-        <span className="price-old">${deal.original_price}</span>
-      </div>
-      <div className="subtitle">
-        {deal.available_quantity} left · Valid until {deal.valid_until.slice(0, 10)}
-      </div>
-      <div className="row-between">
-        <button
-          className="btn btn-primary"
-          onClick={async () => {
-            setReserveQty("1");
-            const full = await api.getDeal(deal.id, effectiveLat, effectiveLon).catch(() => deal);
-            setSelectedDeal(full);
-          }}
-        >
-          View deal
-        </button>
-        {role !== "seller" && (
-          <button className="btn" onClick={() => handleToggleFav(deal.id)}>
-            {deal.is_favorite ? "Saved" : "Save"}
-          </button>
-        )}
-      </div>
-    </article>
-  );
+  const filteredSellerDeals = useMemo(() => {
+    if (sellerDealFilter === "all") return sellerDeals;
+    return sellerDeals.filter((d) => d.status === sellerDealFilter);
+  }, [sellerDeals, sellerDealFilter]);
 
-  return (
-    <div>
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">EX</div>
-          <span>ExpiryX</span>
+  const isDarkActive =
+    themeMode === "dark" ||
+    (themeMode === "system" &&
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+  const renderDealCard = (deal: Deal) => {
+    const imgSrc = resolveProductImage(deal.title, deal.category_name, deal.image_url);
+    return (
+      <article key={deal.id} className="ex-card ex-card-interactive">
+        <div className="deal-card-body">
+          <img
+            className="deal-thumb"
+            src={imgSrc}
+            alt={deal.title}
+            loading="lazy"
+            decoding="async"
+          />
+          <div className="deal-meta">
+            <div className="row-between">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="status-pill status-primary">
+                  {Math.round(Number(deal.discount_percentage))}% OFF
+                </span>
+                <ExpiryStatusBadge days={deal.days_until_expiry} />
+              </div>
+              {role !== "seller" && (
+                <button
+                  type="button"
+                  className={`icon-btn ${deal.is_favorite ? "active" : ""}`}
+                  style={{ width: 32, height: 32, marginRight: -6 }}
+                  aria-label={deal.is_favorite ? "Remove from saved" : "Save deal"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleFav(deal.id);
+                  }}
+                >
+                  <IconHeart size={18} filled={deal.is_favorite} />
+                </button>
+              )}
+            </div>
+            <h3 className="type-title-medium truncate" title={deal.title}>
+              {deal.title}
+            </h3>
+            <p className="type-body-small truncate">
+              {deal.seller_name}
+              {deal.seller_verified ? " · Verified" : ""}
+              {deal.distance_km != null ? ` · ${deal.distance_km} km` : ""}
+            </p>
+            <div className="deal-price-row">
+              <span className="deal-price-new">${deal.discounted_price}</span>
+              <span className="deal-price-old">${deal.original_price}</span>
+            </div>
+            <p className="type-label-small" style={{ color: "var(--md-on-surface-variant)", margin: 0 }}>
+              {deal.available_quantity} left · Expires {deal.expiry_date}
+            </p>
+          </div>
         </div>
-        <nav className="nav-links">
-          <button className={`nav-btn ${view === "deals" ? "active" : ""}`} onClick={() => setView("deals")}>
-            Smart Deals
+        <div className="deal-actions">
+          <button
+            type="button"
+            className="btn-primary btn-sm flex-1"
+            onClick={async () => {
+              setReserveQty("1");
+              const full = await api.getDeal(deal.id, effectiveLat, effectiveLon).catch(() => deal);
+              setSelectedDeal(full);
+            }}
+          >
+            View deal
           </button>
-          <button className={`nav-btn ${view === "shops" ? "active" : ""}`} onClick={() => setView("shops")}>
-            Nearby Shops
-          </button>
-          {role === "consumer" && (
-            <>
-              <button className={`nav-btn ${view === "for-you" ? "active" : ""}`} onClick={() => setView("for-you")}>
-                For You
-              </button>
-              <button className={`nav-btn ${view === "saved" ? "active" : ""}`} onClick={() => setView("saved")}>
-                Saved ({savedDeals.length})
-              </button>
-            </>
-          )}
-          {role === "seller" && (
+          {role !== "seller" && (
             <button
-              className={`nav-btn ${view === "seller-intel" ? "active" : ""}`}
-              onClick={() => setView("seller-intel")}
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => handleToggleFav(deal.id)}
             >
-              Intelligence
+              {deal.is_favorite ? "Saved" : "Save"}
             </button>
           )}
-          {role && (
-            <>
+        </div>
+      </article>
+    );
+  };
+
+  return (
+    <div className="app-shell">
+      {/* Tablet NavigationRail (768px - 1023px) */}
+      <aside className="app-rail" aria-label="Primary navigation">
+        <div className="brand-mark" title="ExpiryX">
+          <IconInventory size={20} />
+        </div>
+        <nav className="rail-nav">
+          {navItems.map((item) => {
+            const active = view === item.id;
+            return (
               <button
-                className={`nav-btn ${view === "analytics" ? "active" : ""}`}
-                onClick={() => setView("analytics")}
+                key={item.id}
+                type="button"
+                className={`rail-item ${active ? "active" : ""}`}
+                onClick={() => setView(item.id)}
               >
-                Analytics
+                <span className="rail-indicator">{item.icon(active)}</span>
+                <span>{item.shortLabel}</span>
               </button>
-              <button
-                className={`nav-btn ${view === "privacy" ? "active" : ""}`}
-                onClick={() => setView("privacy")}
-              >
-                Account
-              </button>
-            </>
-          )}
+            );
+          })}
         </nav>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span className="subtitle" style={{ margin: 0 }}>
-            <span className="live-dot" style={{ opacity: wsConnected ? 1 : 0.35 }} />
-            {wsConnected ? "Live" : "Syncing"}
-          </span>
+        <button
+          type="button"
+          className="icon-btn"
+          title={isDarkActive ? "Switch to light mode" : "Switch to dark mode"}
+          onClick={cycleQuickTheme}
+        >
+          {isDarkActive ? <IconSun size={20} /> : <IconMoon size={20} />}
+        </button>
+      </aside>
+
+      {/* Desktop Persistent Sidebar (>=1024px) */}
+      <aside className="app-sidebar" aria-label="Sidebar navigation">
+        <div className="sidebar-brand">
+          <a
+            href="#top"
+            className="brand"
+            onClick={(e) => {
+              e.preventDefault();
+              setView(role === "seller" ? "seller-intel" : "deals");
+            }}
+          >
+            <span className="brand-mark">
+              <IconInventory size={20} />
+            </span>
+            <span>ExpiryX</span>
+          </a>
+        </div>
+
+        <nav className="sidebar-nav">
+          {navItems.map((item) => {
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`sidebar-item ${active ? "active" : ""}`}
+                onClick={() => setView(item.id)}
+              >
+                {item.icon(active)}
+                <span className="truncate">{item.label}</span>
+                {item.id === "notifications" && unreadCount > 0 && (
+                  <span className="nav-badge">{unreadCount}</span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="row-between" style={{ padding: "0 4px" }}>
+            <span className="sync-indicator">
+              <span className={`sync-dot ${wsConnected ? "" : "offline"}`} />
+              {wsConnected ? "Live sync" : "Syncing"}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 34, height: 34 }}
+              aria-label={isDarkActive ? "Switch to light mode" : "Switch to dark mode"}
+              onClick={cycleQuickTheme}
+            >
+              {isDarkActive ? <IconSun size={18} /> : <IconMoon size={18} />}
+            </button>
+          </div>
+
           {email ? (
             <>
-              <button
-                className="btn"
-                onClick={async () => {
-                  const list = await api.getProfiles().catch(() => []);
-                  setProfiles(list);
-                  setShowProfilePicker(true);
-                }}
-              >
-                Switch profile
-              </button>
-              <button className="btn" onClick={handleLogout}>
-                Sign out
-              </button>
+              <div className="sidebar-user">
+                <div className="avatar avatar-sm">{email.slice(0, 1).toUpperCase()}</div>
+                <div className="sidebar-user-meta">
+                  <div className="sidebar-user-name" title={email}>
+                    {email}
+                  </div>
+                  <div className="sidebar-user-role">{role}</div>
+                </div>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm flex-1"
+                  onClick={async () => {
+                    const list = await api.getProfiles().catch(() => []);
+                    setProfiles(list);
+                    setShowProfilePicker(true);
+                  }}
+                >
+                  <IconSwitch size={14} />
+                  Switch
+                </button>
+                <button
+                  type="button"
+                  className="btn-text btn-sm"
+                  aria-label="Sign out"
+                  title="Sign out"
+                  onClick={handleLogout}
+                >
+                  <IconLogout size={16} />
+                </button>
+              </div>
             </>
           ) : (
-            <button className="btn btn-primary" onClick={() => setShowAuth(true)}>
+            <button
+              type="button"
+              className="btn-primary btn-full"
+              onClick={() => setShowAuth(true)}
+            >
               Sign in
             </button>
           )}
         </div>
-      </header>
+      </aside>
 
-      <main className="container">
-        {notice && (
-          <div className={`notice ${notice.error ? "notice-error" : ""}`} style={{ marginBottom: 16 }}>
-            {notice.text}
+      {/* Main Content Wrap */}
+      <div className="app-main-wrap">
+        {/* M3 TopAppBar */}
+        <header className="app-topbar">
+          <div className="topbar-left">
+            <span className="brand-mark brand-mark-sm topbar-mobile-brand">
+              <IconInventory size={18} />
+            </span>
+            <div className="topbar-title-group">
+              <h1 className="topbar-title">{pageTitle[view].title}</h1>
+              <p className="topbar-subtitle">{pageTitle[view].subtitle}</p>
+            </div>
           </div>
-        )}
 
-        {view === "deals" && (
-          <section>
-            <div className="header-row">
-              <div>
-                <h1>Smart Deals Marketplace</h1>
-                <p className="subtitle">
-                  Verified live discounts sourced directly from active seller inventory.
-                </p>
-              </div>
-              <button className="btn" onClick={requestLocation}>
-                {coords ? "Location active" : "Use my location"}
-              </button>
-            </div>
-            <div className="controls-bar">
-              <input
-                className="input input-search"
-                placeholder="Search products or shops..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <select className="select" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-                <option value="discount">Highest discount</option>
-                <option value="distance">Nearest first</option>
-                <option value="price_asc">Lowest price</option>
-                <option value="expiry">Expiring soonest</option>
-              </select>
-            </div>
-            <div className="chip-row">
+          <div className="topbar-actions">
+            {(view === "consumer-home" || view === "consumer-products") && (
               <button
-                className={`chip ${categoryId === "" ? "active" : ""}`}
-                onClick={() => setCategoryId("")}
+                type="button"
+                className="btn-primary btn-sm"
+                onClick={() => setShowAddProduct(true)}
               >
-                All categories
+                <IconAdd size={16} />
+                Add
               </button>
-              {categories.map((c) => (
-                <button
-                  key={c.id}
-                  className={`chip ${categoryId === c.id ? "active" : ""}`}
-                  onClick={() => setCategoryId(categoryId === c.id ? "" : c.id)}
-                >
-                  {c.name}
-                </button>
-              ))}
-            </div>
-            {deals.length === 0 ? (
-              <div className="empty-state">
-                <h3>No active offers right now</h3>
-                <p>Offers appear here immediately when sellers publish valid near-expiry stock.</p>
-              </div>
-            ) : (
-              <div className="grid-deals">{deals.map(renderDealCard)}</div>
             )}
-          </section>
-        )}
+            {(view === "deals" || view === "shops") && (
+              <button
+                type="button"
+                className={`icon-btn ${coords ? "active" : ""}`}
+                aria-label="Use my location"
+                title={coords ? "Location active" : "Use my location"}
+                onClick={requestLocation}
+              >
+                <IconLocation size={20} />
+              </button>
+            )}
+            {view === "seller-intel" && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Refresh intelligence"
+                title="Refresh"
+                onClick={loadSellerData}
+              >
+                <IconRefresh size={20} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={isDarkActive ? "Switch to light mode" : "Switch to dark mode"}
+              title={isDarkActive ? "Light mode" : "Dark mode"}
+              onClick={cycleQuickTheme}
+            >
+              {isDarkActive ? <IconSun size={20} /> : <IconMoon size={20} />}
+            </button>
+            {!email && (
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                style={{ marginLeft: 4 }}
+                onClick={() => setShowAuth(true)}
+              >
+                Sign in
+              </button>
+            )}
+          </div>
+        </header>
 
-        {view === "shops" && (
-          <section>
-            <div className="header-row">
-              <div>
-                <h1>Participating Nearby Shops</h1>
-                <p className="subtitle">Browse verified local stores with active near-expiry offers.</p>
-              </div>
-              <button className="btn" onClick={requestLocation}>Use my location</button>
+        <main className="app-content">
+          {notice && (
+            <div className={`notice-banner ${notice.error ? "error" : ""}`} role="status">
+              <span>{notice.text}</span>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 28, height: 28, color: "inherit" }}
+                onClick={() => setNotice(null)}
+                aria-label="Dismiss message"
+              >
+                <IconClose size={16} />
+              </button>
             </div>
-            {shops.length === 0 ? (
-              <div className="empty-state">
-                <h3>No shops found nearby</h3>
-                <p>Try widening your search radius or checking back as sellers list new offers.</p>
-              </div>
-            ) : (
-              <div className="grid-deals">
-                {shops.map((shop) => (
-                  <div key={shop.seller_user_id} className="card">
+          )}
+
+          {/* CONSUMER HOME (mirrors ConsumerHomeScreen) */}
+          {view === "consumer-home" && (
+            <section className="stack-lg">
+              {!consumerDashboard ? (
+                <div className="state-view">
+                  <div className="spinner" />
+                  <p className="state-subtitle">Loading your dashboard...</p>
+                </div>
+              ) : (
+                <>
+                  <div className="metric-grid">
+                    <div className="metric-tile">
+                      <span className="metric-label">Tracked</span>
+                      <span className="metric-value">{consumerDashboard.total_tracked}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Expiring soon</span>
+                      <span className="metric-value primary">{consumerDashboard.expiring_soon}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Today</span>
+                      <span className="metric-value">{consumerDashboard.expiring_today}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Expired</span>
+                      <span className={`metric-value ${consumerDashboard.expired > 0 ? "error" : ""}`}>
+                        {consumerDashboard.expired}
+                      </span>
+                    </div>
+                  </div>
+
+                  {consumerDashboard.upcoming_reminders.length > 0 && (
+                    <div className="stack-md">
+                      <h2 className="type-title-medium">Upcoming reminders</h2>
+                      <div className="list-grid-2">
+                        {consumerDashboard.upcoming_reminders.map((rem) => (
+                          <div key={rem.product_id} className="ex-card">
+                            <div className="row-between">
+                              <div className="stack-xs flex-1">
+                                <strong className="type-title-medium truncate">
+                                  {rem.product_name}
+                                </strong>
+                                <span className="type-body-small">
+                                  {rem.expiry_date} · {formatDaysLabel(rem.days_until_expiry)}
+                                </span>
+                              </div>
+                              <ExpiryStatusBadge status={rem.expiry_status} days={rem.days_until_expiry} />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="stack-md">
                     <div className="row-between">
-                      <strong>{shop.business_name}</strong>
-                      <span className="pill">{shop.active_deals_count} deals</span>
+                      <h2 className="type-title-medium">Recently added</h2>
+                      <button
+                        type="button"
+                        className="btn-text btn-sm"
+                        onClick={() => setView("consumer-products")}
+                      >
+                        View all
+                      </button>
                     </div>
-                    <div className="subtitle">{shop.business_category}</div>
-                    <div className="subtitle">{shop.business_address}</div>
-                    <div className="kv-line">
-                      <span>Max discount</span>
-                      <strong>{Math.round(Number(shop.max_discount_pct))}% off</strong>
-                    </div>
-                    {shop.distance_km != null && (
-                      <div className="kv-line">
-                        <span>Distance</span>
-                        <strong>{shop.distance_km} km</strong>
+                    {consumerDashboard.recently_added.length === 0 ? (
+                      <div className="state-view">
+                        <div className="state-icon">
+                          <IconInventory size={40} />
+                        </div>
+                        <h3 className="type-title-medium">No products tracked yet</h3>
+                        <p className="state-subtitle">
+                          Add an item here or scan a barcode on the ExpiryX Android app to keep everything synced.
+                        </p>
+                        <div style={{ marginTop: 12 }}>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => setShowAddProduct(true)}
+                          >
+                            <IconAdd size={18} />
+                            Add product
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="list-grid">
+                        {consumerDashboard.recently_added.map((prod) => (
+                          <div key={prod.id} className="ex-card">
+                            <div className="product-row-body">
+                              <img
+                                className="product-thumb"
+                                src={resolveProductImage(prod.name, prod.category?.name, prod.image_url)}
+                                alt={prod.name}
+                                loading="lazy"
+                              />
+                              <div className="stack-xs flex-1">
+                                <div className="row-between">
+                                  <strong className="type-title-medium truncate">{prod.name}</strong>
+                                  <ExpiryStatusBadge status={prod.expiry_status} days={prod.days_until_expiry} />
+                                </div>
+                                <span className="type-body-small truncate">
+                                  {[prod.category?.name, `${prod.quantity} ${prod.unit}`, prod.storage_location]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
+                                <span className="type-label-small" style={{ color: "var(--md-on-surface-variant)" }}>
+                                  Expires {prod.expiry_date}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )}
-                    {shop.latitude != null && shop.longitude != null && (
-                      <a
-                        className="btn"
-                        style={{ textAlign: "center", textDecoration: "none" }}
-                        target="_blank"
-                        rel="noreferrer"
-                        href={`https://www.google.com/maps/dir/?api=1&destination=${shop.latitude},${shop.longitude}`}
-                      >
-                        Directions
-                      </a>
-                    )}
                   </div>
+                </>
+              )}
+            </section>
+          )}
+
+          {/* CONSUMER PRODUCTS CRUD (mirrors MyProductsScreen) */}
+          {view === "consumer-products" && (
+            <section className="stack-md">
+              <div className="controls-bar">
+                <div className="input-wrap">
+                  <input
+                    className="ex-input has-trailing"
+                    placeholder="Search products"
+                    aria-label="Search products"
+                    value={productSearch}
+                    onChange={(e) => setProductSearch(e.target.value)}
+                  />
+                  <span className="input-trailing">
+                    <IconSearch size={18} />
+                  </span>
+                </div>
+                <button type="button" className="btn-secondary" onClick={loadConsumerProducts}>
+                  <IconRefresh size={16} />
+                  Refresh
+                </button>
+              </div>
+
+              <div className="chip-row">
+                {[
+                  ["all", "All"],
+                  ["fresh", "Fresh"],
+                  ["expiring_soon", "Expiring soon"],
+                  ["expiring_today", "Today"],
+                  ["expired", "Expired"],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`filter-chip ${productStatusFilter === key ? "active" : ""}`}
+                    onClick={() => setProductStatusFilter(key)}
+                  >
+                    {label}
+                  </button>
                 ))}
               </div>
-            )}
-          </section>
-        )}
 
-        {view === "for-you" && (
-          <section>
-            <div className="header-row">
-              <div>
-                <h1>Personalized For You</h1>
-                <p className="subtitle">Ranked from preferred categories, budget, and proximity — no sensitive data required.</p>
-              </div>
-            </div>
-            {personalized && (
-              <>
-                <h2 style={{ fontSize: 18 }}>Recommended deals</h2>
-                <div className="grid-deals" style={{ marginBottom: 24 }}>
-                  {personalized.recommended_for_you.map(renderDealCard)}
-                </div>
-                {personalized.budget_friendly.length > 0 && (
-                  <>
-                    <h2 style={{ fontSize: 18 }}>Budget-friendly picks</h2>
-                    <div className="grid-deals" style={{ marginBottom: 24 }}>
-                      {personalized.budget_friendly.map(renderDealCard)}
-                    </div>
-                  </>
-                )}
-                {personalized.recently_viewed.length > 0 && (
-                  <>
-                    <h2 style={{ fontSize: 18 }}>Recently viewed</h2>
-                    <div className="grid-deals">{personalized.recently_viewed.map(renderDealCard)}</div>
-                  </>
-                )}
-              </>
-            )}
-          </section>
-        )}
-
-        {view === "saved" && (
-          <section>
-            <h1>Saved Offers</h1>
-            {savedDeals.length === 0 ? (
-              <div className="empty-state">
-                <h3>No saved offers</h3>
-                <p>Save any deal to track price updates and expiration reminders.</p>
-              </div>
-            ) : (
-              <div className="grid-deals">{savedDeals.map(renderDealCard)}</div>
-            )}
-          </section>
-        )}
-
-        {view === "seller-intel" && sellerIntel && (
-          <section>
-            <div className="header-row">
-              <div>
-                <h1>Seller Expiry Intelligence</h1>
-                <p className="subtitle">Automated risk classification, safe discount recommendations, and waste analytics.</p>
-              </div>
-              <button className="btn" onClick={loadSellerData}>Refresh</button>
-            </div>
-
-            <div className="grid-kpi">
-              <div className="card">
-                <span className="kpi-label">Near-expiry value at risk</span>
-                <span className="kpi-value">${sellerIntel.near_expiry_value_at_risk}</span>
-              </div>
-              <div className="card">
-                <span className="kpi-label">Potential recovery</span>
-                <span className="kpi-value" style={{ color: "var(--primary)" }}>
-                  ${sellerIntel.potential_recovery_value}
-                </span>
-              </div>
-              <div className="card">
-                <span className="kpi-label">Critical / Urgent batches</span>
-                <span className="kpi-value">{sellerIntel.critical_count + sellerIntel.urgent_count}</span>
-              </div>
-              <div className="card">
-                <span className="kpi-label">Expired value (blocked)</span>
-                <span className="kpi-value" style={{ color: "var(--danger-fg)" }}>
-                  ${sellerIntel.expired_value}
-                </span>
-              </div>
-            </div>
-
-            <h2 style={{ fontSize: 18 }}>Smart Discount Recommendations</h2>
-            {sellerIntel.recommendations.length === 0 ? (
-              <div className="empty-state" style={{ marginBottom: 24 }}>
-                <h3>No eligible discount suggestions</h3>
-                <p>Expired or policy-restricted batches are never recommended for sale.</p>
-              </div>
-            ) : (
-              <div className="grid-deals" style={{ marginBottom: 28 }}>
-                {sellerIntel.recommendations.map((rec) => (
-                  <div key={rec.batch_id} className="card">
-                    <div className="row-between">
-                      <strong>{rec.product_name}</strong>
-                      <span className="pill">Priority {rec.priority_score}</span>
-                    </div>
-                    <div className="subtitle">
-                      Batch {rec.batch_number} · {rec.days_until_expiry}d left · {rec.quantity} units
-                    </div>
-                    <div className="kv-line">
-                      <span>Suggested discount</span>
-                      <strong>
-                        {rec.suggested_discount_pct}% ({rec.recommended_discount_min}–{rec.recommended_discount_max}%)
-                      </strong>
-                    </div>
-                    <div className="kv-line">
-                      <span>Suggested / Floor price</span>
-                      <strong>
-                        ${rec.suggested_price} / ${rec.minimum_price_floor}
-                      </strong>
-                    </div>
-                    <div className="subtitle">{rec.rationale[0]}</div>
+              {consumerProducts.length === 0 ? (
+                <div className="state-view">
+                  <div className="state-icon">
+                    <IconInventory size={40} />
+                  </div>
+                  <h3 className="type-title-medium">No products found</h3>
+                  <p className="state-subtitle">
+                    Add your groceries, medicines, or cosmetics to get timely expiry alerts.
+                  </p>
+                  <div style={{ marginTop: 12 }}>
                     <button
-                      className="btn btn-primary"
-                      onClick={() => {
-                        setPublishTarget(rec);
-                        setPublishDiscount(rec.suggested_discount_pct);
-                        setPublishQty(rec.quantity);
-                        setPublishDays("3");
-                      }}
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => setShowAddProduct(true)}
                     >
-                      Review &amp; publish offer
+                      <IconAdd size={18} />
+                      Add product
                     </button>
                   </div>
+                </div>
+              ) : (
+                <div className="list-grid">
+                  {consumerProducts.map((prod) => (
+                    <div key={prod.id} className="ex-card">
+                      <div className="product-row-body">
+                        <img
+                          className="product-thumb"
+                          src={resolveProductImage(prod.name, prod.category?.name, prod.image_url)}
+                          alt={prod.name}
+                          loading="lazy"
+                        />
+                        <div className="stack-xs flex-1">
+                          <div className="row-between">
+                            <strong className="type-title-medium truncate">{prod.name}</strong>
+                            <ExpiryStatusBadge status={prod.expiry_status} days={prod.days_until_expiry} />
+                          </div>
+                          <span className="type-body-small truncate">
+                            {[prod.category?.name, `${prod.quantity} ${prod.unit}`, prod.storage_location]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                          <span className="type-label-small" style={{ color: "var(--md-on-surface-variant)" }}>
+                            Expires {prod.expiry_date}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="deal-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm flex-1"
+                          onClick={async () => {
+                            try {
+                              await api.updateConsumerProduct(prod.id, { outcome: "consumed" });
+                              flash(`Marked "${prod.name}" as consumed.`);
+                              loadConsumerProducts();
+                              loadConsumerDashboard();
+                            } catch (e) {
+                              flash((e as Error).message, true);
+                            }
+                          }}
+                        >
+                          <IconCheck size={14} />
+                          Consumed
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 34, height: 34, color: "var(--md-error)" }}
+                          aria-label={`Delete ${prod.name}`}
+                          onClick={async () => {
+                            try {
+                              await api.deleteConsumerProduct(prod.id);
+                              flash(`Deleted "${prod.name}".`);
+                              loadConsumerProducts();
+                              loadConsumerDashboard();
+                            } catch (e) {
+                              flash((e as Error).message, true);
+                            }
+                          }}
+                        >
+                          <IconTrash size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* CONSUMER EXPIRY CALENDAR */}
+          {view === "consumer-calendar" && (() => {
+            const year = calendarCursor.getFullYear();
+            const month = calendarCursor.getMonth();
+            const firstWeekday = new Date(year, month, 1).getDay();
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const monthLabel = calendarCursor.toLocaleDateString("en-US", {
+              month: "long",
+              year: "numeric",
+            });
+            const cells: (number | null)[] = [
+              ...Array(firstWeekday).fill(null),
+              ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+            ];
+            const byDate = new Map<string, ConsumerProduct[]>();
+            for (const p of consumerProducts) {
+              const list = byDate.get(p.expiry_date) || [];
+              list.push(p);
+              byDate.set(p.expiry_date, list);
+            }
+            const dayItems = selectedDay ? byDate.get(selectedDay) || [] : [];
+
+            return (
+              <section className="calendar-layout">
+                <div className="ex-card">
+                  <div className="row-between" style={{ marginBottom: 8 }}>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Previous month"
+                      onClick={() => setCalendarCursor(new Date(year, month - 1, 1))}
+                    >
+                      <IconChevronLeft size={20} />
+                    </button>
+                    <h2 className="type-title-medium">{monthLabel}</h2>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Next month"
+                      onClick={() => setCalendarCursor(new Date(year, month + 1, 1))}
+                    >
+                      <IconChevronRight size={20} />
+                    </button>
+                  </div>
+                  <div className="calendar-weekdays">
+                    {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                      <div key={d}>{d}</div>
+                    ))}
+                  </div>
+                  <div className="calendar-grid">
+                    {cells.map((day, idx) => {
+                      if (day === null) return <div key={`empty-${idx}`} />;
+                      const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+                      const items = byDate.get(key) || [];
+                      const dotClass = items.some((i) => i.expiry_status === "expired")
+                        ? "expired"
+                        : items.some((i) => i.expiry_status === "expiring_today")
+                          ? "today"
+                          : items.some((i) => i.expiry_status === "expiring_soon")
+                            ? "soon"
+                            : "fresh";
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`calendar-day ${selectedDay === key ? "active" : ""}`}
+                          onClick={() => setSelectedDay(key)}
+                        >
+                          <span>{day}</span>
+                          {items.length > 0 && <span className={`calendar-dot ${dotClass}`} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="stack-md">
+                  <h2 className="type-title-medium">
+                    {selectedDay ? `Expiring on ${selectedDay}` : "Select a date"}
+                  </h2>
+                  {!selectedDay ? (
+                    <div className="state-view">
+                      <div className="state-icon">
+                        <IconCalendar size={36} />
+                      </div>
+                      <h3 className="type-title-medium">No date selected</h3>
+                      <p className="state-subtitle">
+                        Click any day on the calendar to inspect expiring products.
+                      </p>
+                    </div>
+                  ) : dayItems.length === 0 ? (
+                    <div className="state-view">
+                      <h3 className="type-title-medium">Nothing expiring</h3>
+                      <p className="state-subtitle">No tracked products expire on this date.</p>
+                    </div>
+                  ) : (
+                    <div className="stack-sm">
+                      {dayItems.map((item) => (
+                        <div key={item.id} className="ex-card">
+                          <div className="row-between">
+                            <strong className="type-title-medium">{item.name}</strong>
+                            <ExpiryStatusBadge status={item.expiry_status} days={item.days_until_expiry} />
+                          </div>
+                          <span className="type-body-small">
+                            {item.quantity} {item.unit}
+                            {item.storage_location ? ` · ${item.storage_location}` : ""}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            );
+          })()}
+
+          {/* SMART DEALS (mirrors DiscoverScreens.kt AllDealsTab) */}
+          {view === "deals" && (
+            <section>
+              <div className="controls-bar">
+                <div className="input-wrap">
+                  <input
+                    className="ex-input has-trailing"
+                    placeholder="Search near-expiry deals"
+                    aria-label="Search near-expiry deals"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                  <span className="input-trailing">
+                    <IconSearch size={18} />
+                  </span>
+                </div>
+                <select
+                  className="ex-select"
+                  aria-label="Sort deals"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                >
+                  <option value="discount">Best discount</option>
+                  <option value="distance">Nearest first</option>
+                  <option value="price_asc">Lowest price</option>
+                  <option value="expiry">Expiring soon</option>
+                </select>
+              </div>
+
+              <div className="chip-row" style={{ marginBottom: 16 }}>
+                <button
+                  type="button"
+                  className={`filter-chip ${categoryId === "" ? "active" : ""}`}
+                  onClick={() => setCategoryId("")}
+                >
+                  All
+                </button>
+                {categories.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`filter-chip ${categoryId === c.id ? "active" : ""}`}
+                    onClick={() => setCategoryId(categoryId === c.id ? "" : c.id)}
+                  >
+                    {c.name}
+                  </button>
                 ))}
               </div>
-            )}
 
-            <h2 style={{ fontSize: 18 }}>Active Offers</h2>
-            <div className="table-wrap" style={{ marginBottom: 28 }}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Title</th>
-                    <th>Price</th>
-                    <th>Discount</th>
-                    <th>Stock</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sellerDeals.map((d) => (
-                    <tr key={d.id}>
-                      <td>{d.title}</td>
-                      <td>${d.discounted_price}</td>
-                      <td>{d.discount_percentage}%</td>
-                      <td>{d.available_quantity}</td>
-                      <td><span className="pill">{d.status}</span></td>
-                      <td>
-                        {(d.status === "active" || d.status === "inactive") && (
+              {loadingDeals && deals.length === 0 ? (
+                <div className="state-view">
+                  <div className="spinner" />
+                  <p className="state-subtitle">Loading deals...</p>
+                </div>
+              ) : deals.length === 0 ? (
+                <div className="state-view">
+                  <div className="state-icon">
+                    <IconInbox size={40} />
+                  </div>
+                  <h3 className="type-title-medium">No active deals right now</h3>
+                  <p className="state-subtitle">
+                    Verified sellers publish discounted near-expiry products here as stock approaches expiry.
+                  </p>
+                </div>
+              ) : (
+                <div className="list-grid">{deals.map(renderDealCard)}</div>
+              )}
+            </section>
+          )}
+
+          {/* NEARBY SHOPS (mirrors DiscoverScreens.kt NearbyShopsTab) */}
+          {view === "shops" && (
+            <section>
+              {shops.length === 0 ? (
+                <div className="state-view">
+                  <div className="state-icon">
+                    <IconStorefront size={40} />
+                  </div>
+                  <h3 className="type-title-medium">No participating shops found</h3>
+                  <p className="state-subtitle">
+                    Enable location or pick an area to discover nearby stores with active offers.
+                  </p>
+                  <div style={{ marginTop: 12 }}>
+                    <button type="button" className="btn-primary" onClick={requestLocation}>
+                      <IconLocation size={18} />
+                      Use my location
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="list-grid">
+                  {shops.map((shop) => (
+                    <div key={shop.seller_user_id} className="ex-card">
+                      <div className="row-between" style={{ alignItems: "flex-start" }}>
+                        <div className="stack-xs flex-1">
+                          <h3 className="type-title-medium">{shop.business_name}</h3>
+                          <p className="type-body-small">
+                            {shop.business_category}
+                            {shop.verification_status === "approved" ? " · Verified" : ""}
+                          </p>
+                          <p className="type-label-small" style={{ color: "var(--md-on-surface-variant)", margin: 0 }}>
+                            {shop.business_address}
+                          </p>
+                        </div>
+                        <span className="status-pill status-primary">
+                          {shop.active_deals_count} deals
+                        </span>
+                      </div>
+                      <hr className="divider" />
+                      <div className="row-between">
+                        <span className="type-body-small accent-text" style={{ fontWeight: 500 }}>
+                          Up to {Math.round(Number(shop.max_discount_pct))}% off
+                          {shop.distance_km != null ? ` · ${shop.distance_km} km` : ""}
+                        </span>
+                        {shop.latitude != null && shop.longitude != null && (
+                          <a
+                            className="btn-text btn-sm"
+                            target="_blank"
+                            rel="noreferrer"
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${shop.latitude},${shop.longitude}`}
+                          >
+                            <IconDirections size={16} />
+                            Directions
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* FOR YOU (mirrors DiscoverScreens.kt PersonalizedTab) */}
+          {view === "for-you" && (
+            <section className="stack-lg">
+              {!personalized ||
+              (personalized.recommended_for_you.length === 0 &&
+                personalized.budget_friendly.length === 0 &&
+                personalized.recently_viewed.length === 0) ? (
+                <div className="state-view">
+                  <div className="state-icon">
+                    <IconSparkles size={40} />
+                  </div>
+                  <h3 className="type-title-medium">Personalize your deals</h3>
+                  <p className="state-subtitle">
+                    Tailored recommendations appear as you browse deals and set preferred categories.
+                  </p>
+                  <div style={{ marginTop: 12 }}>
+                    <button type="button" className="btn-primary" onClick={() => setView("deals")}>
+                      Explore deals
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {personalized.recommended_for_you.length > 0 && (
+                    <div className="stack-md">
+                      <h2 className="type-title-medium">Recommended for you</h2>
+                      <div className="list-grid">
+                        {personalized.recommended_for_you.map(renderDealCard)}
+                      </div>
+                    </div>
+                  )}
+                  {personalized.budget_friendly.length > 0 && (
+                    <div className="stack-md">
+                      <h2 className="type-title-medium">Budget-friendly picks</h2>
+                      <div className="list-grid">
+                        {personalized.budget_friendly.map(renderDealCard)}
+                      </div>
+                    </div>
+                  )}
+                  {personalized.recently_viewed.length > 0 && (
+                    <div className="stack-md">
+                      <h2 className="type-title-medium">Recently viewed</h2>
+                      <div className="list-grid">
+                        {personalized.recently_viewed.map(renderDealCard)}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {/* SAVED DEALS */}
+          {view === "saved" && (
+            <section>
+              {savedDeals.length === 0 ? (
+                <div className="state-view">
+                  <div className="state-icon">
+                    <IconHeart size={40} />
+                  </div>
+                  <h3 className="type-title-medium">No saved deals yet</h3>
+                  <p className="state-subtitle">
+                    Save any deal to track price updates and expiration reminders across devices.
+                  </p>
+                  <div style={{ marginTop: 12 }}>
+                    <button type="button" className="btn-secondary" onClick={() => setView("deals")}>
+                      Browse deals
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="list-grid">{savedDeals.map(renderDealCard)}</div>
+              )}
+            </section>
+          )}
+
+          {/* SELLER DASHBOARD (mirrors SellerDashboardScreen) */}
+          {view === "seller-dashboard" && (
+            <section className="stack-lg">
+              {!sellerDashboard ? (
+                <div className="state-view">
+                  <div className="spinner" />
+                  <p className="state-subtitle">Loading seller dashboard...</p>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <span className="status-pill status-primary">
+                      Verification: {sellerDashboard.verification_status}
+                    </span>
+                  </div>
+                  <div className="metric-grid">
+                    <div className="metric-tile">
+                      <span className="metric-label">Products</span>
+                      <span className="metric-value">{sellerDashboard.total_products}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Total qty</span>
+                      <span className="metric-value">{sellerDashboard.total_inventory_quantity}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Expiring batches</span>
+                      <span className="metric-value primary">{sellerDashboard.expiring_batches}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Expired</span>
+                      <span className={`metric-value ${sellerDashboard.expired_stock_batches > 0 ? "error" : ""}`}>
+                        {sellerDashboard.expired_stock_batches}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="metric-grid">
+                    <div className="metric-tile">
+                      <span className="metric-label">Active deals</span>
+                      <span className="metric-value">{sellerDashboard.active_listings}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Low stock</span>
+                      <span className={`metric-value ${sellerDashboard.low_stock_products > 0 ? "error" : ""}`}>
+                        {sellerDashboard.low_stock_products}
+                      </span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Inventory value</span>
+                      <span className="metric-value">${sellerDashboard.estimated_inventory_value}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Unread alerts</span>
+                      <span className="metric-value primary">{sellerDashboard.unread_notifications}</span>
+                    </div>
+                  </div>
+
+                  <div className="stack-md">
+                    <h2 className="type-title-medium">Recent inventory activity</h2>
+                    {sellerDashboard.recent_activity.length === 0 ? (
+                      <div className="ex-card">
+                        <p className="type-body-small">No inventory activity yet.</p>
+                      </div>
+                    ) : (
+                      <div className="stack-sm">
+                        {sellerDashboard.recent_activity.map((act) => (
+                          <div key={act.id} className="ex-card">
+                            <div className="row-between">
+                              <strong className="type-title-small">{act.inventory_name || "Item"}</strong>
+                              <span className="status-pill status-primary">
+                                {act.event_type.replace(/_/g, " ")}
+                              </span>
+                            </div>
+                            <p className="type-body-small">
+                              {act.note || `Qty delta: ${act.quantity_delta}`}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+
+          {/* SELLER INVENTORY (mirrors SellerInventoryScreen) */}
+          {view === "seller-inventory" && (
+            <section className="stack-md">
+              <div className="controls-bar">
+                <div className="input-wrap">
+                  <input
+                    className="ex-input has-trailing"
+                    placeholder="Search inventory, barcode, or SKU"
+                    aria-label="Search inventory"
+                    value={invSearch}
+                    onChange={(e) => setInvSearch(e.target.value)}
+                  />
+                  <span className="input-trailing">
+                    <IconSearch size={18} />
+                  </span>
+                </div>
+                <button type="button" className="btn-secondary" onClick={loadSellerData}>
+                  <IconRefresh size={16} />
+                  Refresh
+                </button>
+              </div>
+              {sellerInventory.length === 0 ? (
+                <div className="state-view">
+                  <div className="state-icon">
+                    <IconInventory size={40} />
+                  </div>
+                  <h3 className="type-title-medium">No inventory yet</h3>
+                  <p className="state-subtitle">
+                    Add products with batch-level expiry dates on Android or via API to track stock accurately.
+                  </p>
+                </div>
+              ) : (
+                <div className="list-grid">
+                  {sellerInventory.map((item) => (
+                    <div key={item.id} className="ex-card">
+                      <div className="row-between">
+                        <strong className="type-title-medium truncate">{item.name}</strong>
+                        <span className="status-pill status-neutral">
+                          {item.batch_count} batch(es)
+                        </span>
+                      </div>
+                      <p className="type-body-small">
+                        Total {item.total_quantity} {item.unit}
+                        {item.sku ? ` · SKU ${item.sku}` : ""}
+                      </p>
+                      {item.earliest_expiry_date && (
+                        <p className="type-label-small" style={{ color: "var(--md-primary)", margin: 0 }}>
+                          Earliest expiry: {item.earliest_expiry_date}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* ADMIN DASHBOARD (mirrors AdminDashboardScreen) */}
+          {view === "admin-dashboard" && (
+            <section className="stack-lg">
+              {!adminStats ? (
+                <div className="state-view">
+                  <div className="spinner" />
+                  <p className="state-subtitle">Loading platform overview...</p>
+                </div>
+              ) : (
+                <>
+                  <div className="metric-grid">
+                    <div className="metric-tile">
+                      <span className="metric-label">Total users</span>
+                      <span className="metric-value">{adminStats.total_users}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Consumers</span>
+                      <span className="metric-value">{adminStats.total_consumers}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Sellers</span>
+                      <span className="metric-value">{adminStats.total_sellers}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Active deals</span>
+                      <span className="metric-value primary">{adminStats.active_deals}</span>
+                    </div>
+                  </div>
+                  <div className="metric-grid">
+                    <div className="metric-tile">
+                      <span className="metric-label">Pending sellers</span>
+                      <span className="metric-value primary">
+                        {adminStats.pending_seller_verifications}
+                      </span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Open reports</span>
+                      <span className={`metric-value ${adminStats.open_reports > 0 ? "error" : ""}`}>
+                        {adminStats.open_reports}
+                      </span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Suspended</span>
+                      <span className="metric-value">{adminStats.suspended_accounts}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Total orders</span>
+                      <span className="metric-value">{adminStats.total_orders}</span>
+                    </div>
+                  </div>
+
+                  {adminUsers.length > 0 && (
+                    <div className="stack-sm">
+                      <h2 className="type-title-medium">Users ({adminUsers.length})</h2>
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Email</th>
+                              <th>Role</th>
+                              <th>Status</th>
+                              <th>Verification</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {adminUsers.slice(0, 20).map((u) => (
+                              <tr key={u.id}>
+                                <td>{u.email}</td>
+                                <td style={{ textTransform: "capitalize" }}>{u.role}</td>
+                                <td>{u.status}</td>
+                                <td>{u.verification_status || "—"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {adminReports.length > 0 && (
+                    <div className="stack-sm">
+                      <h2 className="type-title-medium">Reports ({adminReports.length})</h2>
+                      <div className="stack-sm">
+                        {adminReports.map((r) => (
+                          <div key={r.id} className="ex-card">
+                            <div className="row-between">
+                              <strong className="type-title-small">{r.deal_title || "Listing report"}</strong>
+                              <span className="status-pill status-soon">{r.status}</span>
+                            </div>
+                            <p className="type-body-small">{r.reason}{r.details ? ` — ${r.details}` : ""}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {/* NOTIFICATIONS (mirrors NotificationsScreen) */}
+          {view === "notifications" && (
+            <section className="stack-md">
+              <div className="row-between row-wrap">
+                <div className="chip-row">
+                  <button
+                    type="button"
+                    className={`filter-chip ${!notifUnreadOnly ? "active" : ""}`}
+                    onClick={() => setNotifUnreadOnly(false)}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    className={`filter-chip ${notifUnreadOnly ? "active" : ""}`}
+                    onClick={() => setNotifUnreadOnly(true)}
+                  >
+                    Unread only
+                  </button>
+                </div>
+                {notifications.some((n) => !n.is_read) && (
+                  <button
+                    type="button"
+                    className="btn-text btn-sm"
+                    onClick={async () => {
+                      await api.markAllNotificationsRead();
+                      loadNotifications();
+                    }}
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+
+              {notifications.length === 0 ? (
+                <div className="state-view">
+                  <div className="state-icon">
+                    <IconBell size={40} />
+                  </div>
+                  <h3 className="type-title-medium">All caught up</h3>
+                  <p className="state-subtitle">
+                    Expiry reminders, batch alerts, and order updates will appear here.
+                  </p>
+                </div>
+              ) : (
+                <div className="stack-sm">
+                  {notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`ex-card ${n.is_read ? "" : "ex-card-muted"}`}
+                    >
+                      <div className="row-between" style={{ alignItems: "flex-start" }}>
+                        <div className="stack-xs flex-1">
+                          <strong className="type-title-small">{n.title}</strong>
+                          <p className="type-body-small">{n.body}</p>
+                        </div>
+                        {!n.is_read && (
                           <button
-                            className="btn"
+                            type="button"
+                            className="btn-text btn-sm"
                             onClick={async () => {
-                              await api.updateSellerDealStatus(
-                                d.id,
-                                d.status === "active" ? "inactive" : "active"
-                              );
-                              loadSellerData();
-                              loadDeals();
+                              await api.markNotificationRead(n.id);
+                              loadNotifications();
                             }}
                           >
-                            {d.status === "active" ? "Disable" : "Enable"}
+                            <IconCheck size={14} />
+                            Read
                           </button>
                         )}
-                      </td>
-                    </tr>
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </div>
+              )}
+            </section>
+          )}
 
-            <h2 style={{ fontSize: 18 }}>Waste &amp; Stock Movement</h2>
-            <div className="grid-kpi">
-              <div className="card">
-                <span className="kpi-label">Waste rate</span>
-                <span className="kpi-value">{sellerIntel.waste_stats.waste_rate_pct}%</span>
-              </div>
-              <div className="card">
-                <span className="kpi-label">Total waste value</span>
-                <span className="kpi-value">${sellerIntel.waste_stats.total_waste_value}</span>
-              </div>
-              <div className="card">
-                <span className="kpi-label">Recovered via deals</span>
-                <span className="kpi-value">${sellerIntel.waste_stats.recovered_via_deals_value}</span>
-              </div>
-              <div className="card">
-                <span className="kpi-label">Avg sell-through</span>
-                <span className="kpi-value">{sellerIntel.avg_sell_through_rate_pct}%</span>
-              </div>
+          {/* SELLER INTELLIGENCE (mirrors SellerIntelligenceScreen.kt) */}
+          {view === "seller-intel" && !sellerIntel && (
+            <div className="state-view">
+              <div className="spinner" />
+              <p className="state-subtitle">Loading expiry intelligence...</p>
             </div>
-          </section>
-        )}
-        {view === "analytics" && role === "consumer" && consumerAnalytics && (
-          <section>
-            <div className="header-row">
-              <div>
-                <h1>Consumer Analytics</h1>
-                <p className="subtitle">Live metrics calculated from your tracked items and discounted reservations.</p>
+          )}
+
+          {view === "seller-intel" && sellerIntel && (
+            <section className="stack-lg">
+              <div className="metric-grid">
+                <div className="metric-tile">
+                  <span className="metric-label">At-risk value</span>
+                  <span className="metric-value primary">
+                    ${sellerIntel.near_expiry_value_at_risk}
+                  </span>
+                </div>
+                <div className="metric-tile">
+                  <span className="metric-label">Potential recovery</span>
+                  <span className="metric-value">${sellerIntel.potential_recovery_value}</span>
+                </div>
+                <div className="metric-tile">
+                  <span className="metric-label">Critical / Urgent</span>
+                  <span className="metric-value">
+                    {sellerIntel.critical_count + sellerIntel.urgent_count}
+                  </span>
+                </div>
+                <div className="metric-tile">
+                  <span className="metric-label">Expired value</span>
+                  <span className={`metric-value ${sellerIntel.expired_count > 0 ? "error" : ""}`}>
+                    ${sellerIntel.expired_value}
+                  </span>
+                </div>
               </div>
-              <div className="chip-row" style={{ marginBottom: 0 }}>
-                {[30, 90, null].map((d) => (
-                  <button key={String(d)} className={`chip ${rangeDays === d ? "active" : ""}`} onClick={() => setRangeDays(d)}>
-                    {d ? `${d} days` : "All time"}
+
+              <div className="stack-md">
+                <h2 className="type-title-medium">Smart discount recommendations</h2>
+                {sellerIntel.recommendations.length === 0 ? (
+                  <div className="state-view">
+                    <div className="state-icon">
+                      <IconSparkles size={40} />
+                    </div>
+                    <h3 className="type-title-medium">No discount suggestions</h3>
+                    <p className="state-subtitle">
+                      All active batches are either fresh or already protected. Expired or policy-blocked stock is never suggested.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="list-grid">
+                    {sellerIntel.recommendations.map((rec) => (
+                      <div key={rec.batch_id} className="ex-card">
+                        <div className="row-between">
+                          <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                            <IconSparkles size={16} style={{ color: "var(--md-primary)", flexShrink: 0 }} />
+                            <strong className="type-title-medium truncate">
+                              {rec.product_name}
+                            </strong>
+                          </div>
+                          <span className="status-pill status-primary">P{rec.priority_score}</span>
+                        </div>
+                        <p className="type-body-small">
+                          Batch {rec.batch_number} · {formatDaysLabel(rec.days_until_expiry)} · {rec.quantity} units
+                        </p>
+                        <div className="stack-xs" style={{ marginTop: 4 }}>
+                          <div className="detail-row">
+                            <span className="detail-row-label">Suggested discount</span>
+                            <span className="detail-row-value">
+                              {rec.suggested_discount_pct}% ({rec.recommended_discount_min}–{rec.recommended_discount_max}%)
+                            </span>
+                          </div>
+                          <div className="detail-row">
+                            <span className="detail-row-label">Suggested / Floor price</span>
+                            <span className="detail-row-value">
+                              ${rec.suggested_price} / ${rec.minimum_price_floor}
+                            </span>
+                          </div>
+                          <div className="detail-row">
+                            <span className="detail-row-label">Est. recovery</span>
+                            <span className="detail-row-value accent-text">
+                              ${rec.estimated_recovery_value}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="type-body-small">{rec.rationale[0]}</p>
+                        <button
+                          type="button"
+                          className="btn-primary btn-full"
+                          style={{ marginTop: 4 }}
+                          disabled={!rec.can_publish_deal}
+                          onClick={() => {
+                            setPublishTarget(rec);
+                            setPublishDiscount(rec.suggested_discount_pct);
+                            setPublishQty(rec.quantity);
+                            setPublishDays("3");
+                          }}
+                        >
+                          {rec.has_active_deal ? "Adjust offer" : "Review & publish deal"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="stack-md">
+                <h2 className="type-title-medium">Waste &amp; stock movement</h2>
+                <div className="metric-grid">
+                  <div className="metric-tile">
+                    <span className="metric-label">Waste rate</span>
+                    <span className="metric-value">{sellerIntel.waste_stats.waste_rate_pct}%</span>
+                  </div>
+                  <div className="metric-tile">
+                    <span className="metric-label">Total waste value</span>
+                    <span className="metric-value">${sellerIntel.waste_stats.total_waste_value}</span>
+                  </div>
+                  <div className="metric-tile">
+                    <span className="metric-label">Recovered via deals</span>
+                    <span className="metric-value primary">
+                      ${sellerIntel.waste_stats.recovered_via_deals_value}
+                    </span>
+                  </div>
+                  <div className="metric-tile">
+                    <span className="metric-label">Avg sell-through</span>
+                    <span className="metric-value">{sellerIntel.avg_sell_through_rate_pct}%</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* SELLER DEALS (mirrors SellerDealsScreen in SellerScreens.kt) */}
+          {view === "seller-deals" && (
+            <section className="stack-md">
+              <div className="chip-row">
+                {[
+                  ["all", "All"],
+                  ["active", "Active"],
+                  ["inactive", "Inactive"],
+                  ["expired", "Expired"],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`filter-chip ${sellerDealFilter === key ? "active" : ""}`}
+                    onClick={() => setSellerDealFilter(key)}
+                  >
+                    {label}
                   </button>
                 ))}
               </div>
-            </div>
-            <div className="grid-kpi">
-              <div className="card"><span className="kpi-label">Products tracked</span><span className="kpi-value">{consumerAnalytics.total_tracked}</span></div>
-              <div className="card"><span className="kpi-label">Consumed before expiry</span><span className="kpi-value">{consumerAnalytics.consumed_before_expiry}</span></div>
-              <div className="card"><span className="kpi-label">Money saved on deals</span><span className="kpi-value" style={{ color: "var(--primary)" }}>${consumerAnalytics.money_saved_on_deals}</span></div>
-              <div className="card"><span className="kpi-label">Waste-reduction rate</span><span className="kpi-value">{consumerAnalytics.waste_reduction_rate_pct}%</span></div>
-              <div className="card"><span className="kpi-label">Expired / wasted</span><span className="kpi-value" style={{ color: "var(--danger-fg)" }}>{consumerAnalytics.expired_count}</span></div>
-              <div className="card"><span className="kpi-label">Estimated wastage</span><span className="kpi-value">${consumerAnalytics.estimated_wastage}</span></div>
-            </div>
-            {consumerAnalytics.category_distribution.length > 0 && (
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>Category</th><th>Items</th><th>Estimated value</th></tr></thead>
-                  <tbody>
-                    {consumerAnalytics.category_distribution.map((c) => (
-                      <tr key={c.category}><td>{c.category}</td><td>{c.count}</td><td>${c.estimated_value}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        )}
 
-        {view === "analytics" && role === "seller" && sellerAnalytics && (
-          <section>
-            <div className="header-row">
-              <div>
-                <h1>Seller Analytics</h1>
-                <p className="subtitle">Real-time inventory valuation, waste prevention, and discount performance.</p>
-              </div>
-              <div className="chip-row" style={{ marginBottom: 0 }}>
-                {[30, 90, null].map((d) => (
-                  <button key={String(d)} className={`chip ${rangeDays === d ? "active" : ""}`} onClick={() => setRangeDays(d)}>
-                    {d ? `${d} days` : "All time"}
+              {filteredSellerDeals.length === 0 ? (
+                <div className="state-view">
+                  <div className="state-icon">
+                    <IconTag size={40} />
+                  </div>
+                  <h3 className="type-title-medium">No discounted deals yet</h3>
+                  <p className="state-subtitle">
+                    Publish a smart discount recommendation from Intelligence to list near-expiry stock.
+                  </p>
+                </div>
+              ) : (
+                <div className="list-grid">
+                  {filteredSellerDeals.map((d) => (
+                    <div key={d.id} className="ex-card">
+                      <div className="row-between">
+                        <strong className="type-title-medium truncate">{d.title}</strong>
+                        <ExpiryStatusBadge status={d.status} />
+                      </div>
+                      <div className="detail-row">
+                        <span className="detail-row-label">Batch</span>
+                        <span className="detail-row-value">{d.batch_number}</span>
+                      </div>
+                      <div className="detail-row">
+                        <span className="detail-row-label">Price</span>
+                        <span className="detail-row-value">
+                          ${d.original_price} → ${d.discounted_price} ({d.discount_percentage}% off)
+                        </span>
+                      </div>
+                      <div className="detail-row">
+                        <span className="detail-row-label">Available</span>
+                        <span className="detail-row-value">{d.available_quantity}</span>
+                      </div>
+                      <div className="detail-row">
+                        <span className="detail-row-label">Expires</span>
+                        <span className="detail-row-value">{d.expiry_date}</span>
+                      </div>
+                      {(d.status === "active" || d.status === "inactive") && (
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm btn-full"
+                          style={{ marginTop: 4 }}
+                          onClick={async () => {
+                            await api.updateSellerDealStatus(
+                              d.id,
+                              d.status === "active" ? "inactive" : "active"
+                            );
+                            loadSellerData();
+                            loadDeals();
+                          }}
+                        >
+                          {d.status === "active" ? "Disable" : "Enable"}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* CONSUMER ANALYTICS (mirrors ConsumerAnalyticsScreen) */}
+          {view === "analytics" && role === "consumer" && (
+            <section className="stack-lg">
+              <div className="chip-row">
+                {[
+                  [30, "30 days"],
+                  [90, "90 days"],
+                  [null, "All time"],
+                ].map(([days, label]) => (
+                  <button
+                    key={String(days)}
+                    type="button"
+                    className={`filter-chip ${rangeDays === days ? "active" : ""}`}
+                    onClick={() => setRangeDays(days as number | null)}
+                  >
+                    {label}
                   </button>
                 ))}
               </div>
-            </div>
-            <div className="grid-kpi">
-              <div className="card"><span className="kpi-label">Total inventory value</span><span className="kpi-value">${sellerAnalytics.inventory_valuation}</span></div>
-              <div className="card"><span className="kpi-label">Approaching expiry (7d)</span><span className="kpi-value">${sellerAnalytics.approaching_expiry_value}</span></div>
-              <div className="card"><span className="kpi-label">Expired stock value</span><span className="kpi-value" style={{ color: "var(--danger-fg)" }}>${sellerAnalytics.expired_stock_value}</span></div>
-              <div className="card"><span className="kpi-label">Losses prevented</span><span className="kpi-value" style={{ color: "var(--primary)" }}>${sellerAnalytics.estimated_losses_prevented}</span></div>
-              <div className="card"><span className="kpi-label">Units sold via discounts</span><span className="kpi-value">{sellerAnalytics.discount_units_sold}</span></div>
-              <div className="card"><span className="kpi-label">Discount conversion</span><span className="kpi-value">{sellerAnalytics.discount_conversion_rate_pct}%</span></div>
-            </div>
-            {sellerAnalytics.category_inventory.length > 0 && (
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>Category</th><th>Quantity</th><th>Stock value</th></tr></thead>
-                  <tbody>
-                    {sellerAnalytics.category_inventory.map((c) => (
-                      <tr key={c.category}><td>{c.category}</td><td>{c.quantity}</td><td>${c.value}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        )}
 
-        {view === "privacy" && role && (
-          <section>
-            <h1>Privacy &amp; Account Management</h1>
-            <div className="grid-deals">
-              <div className="card">
-                <strong>Export personal data</strong>
-                <p className="subtitle">Download a portable JSON copy of your ExpiryX records (no passwords or tokens).</p>
-                <button
-                  className="btn btn-primary"
-                  onClick={async () => {
-                    try {
-                      const data = await api.exportMyData();
-                      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = "expiryx-data-export.json";
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      flash("Export downloaded.");
-                    } catch (e) {
-                      flash((e as Error).message, true);
-                    }
-                  }}
-                >
-                  Download JSON export
-                </button>
+              {!consumerAnalytics ? (
+                <div className="state-view">
+                  <div className="spinner" />
+                  <p className="state-subtitle">Loading analytics...</p>
+                </div>
+              ) : (
+                <>
+                  <div className="metric-grid">
+                    <div className="metric-tile">
+                      <span className="metric-label">Tracked</span>
+                      <span className="metric-value">{consumerAnalytics.total_tracked}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Consumed</span>
+                      <span className="metric-value">{consumerAnalytics.consumed_before_expiry}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Money saved</span>
+                      <span className="metric-value primary">
+                        ${consumerAnalytics.money_saved_on_deals}
+                      </span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Expired</span>
+                      <span
+                        className={`metric-value ${consumerAnalytics.expired_count > 0 ? "error" : ""}`}
+                      >
+                        {consumerAnalytics.expired_count}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="ex-card">
+                    <div className="row-between">
+                      <h3 className="type-title-medium">Waste-reduction progress</h3>
+                      <span className="type-title-small accent-text">
+                        {consumerAnalytics.waste_reduction_rate_pct}%
+                      </span>
+                    </div>
+                    <div className="linear-progress">
+                      <div
+                        className="linear-progress-bar"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, Number(consumerAnalytics.waste_reduction_rate_pct) || 0))}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="type-body-small">
+                      {consumerAnalytics.discounted_orders_count} discounted reservation(s) · Est. wastage ${consumerAnalytics.estimated_wastage}
+                    </p>
+                  </div>
+
+                  {consumerAnalytics.category_distribution.length > 0 && (
+                    <div className="ex-card">
+                      <h3 className="type-title-medium">Category distribution</h3>
+                      <SimpleBarChart
+                        items={consumerAnalytics.category_distribution.map((c) => ({
+                          label: c.category,
+                          value: c.count,
+                          display: `${c.count}`,
+                        }))}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {/* SELLER ANALYTICS */}
+          {view === "analytics" && role === "seller" && (
+            <section className="stack-lg">
+              <div className="chip-row">
+                {[
+                  [30, "30 days"],
+                  [90, "90 days"],
+                  [null, "All time"],
+                ].map(([days, label]) => (
+                  <button
+                    key={String(days)}
+                    type="button"
+                    className={`filter-chip ${rangeDays === days ? "active" : ""}`}
+                    onClick={() => setRangeDays(days as number | null)}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
-              <div className="card">
-                <strong>Active sessions ({sessions.length})</strong>
-                <p className="subtitle">Invalidate refresh tokens across all signed-in devices.</p>
-                <button
-                  className="btn"
-                  onClick={async () => {
-                    try {
-                      const res = await api.revokeAllSessions();
-                      flash(res.message);
-                      loadPrivacy();
-                    } catch (e) {
-                      flash((e as Error).message, true);
-                    }
-                  }}
-                >
-                  Revoke all sessions
-                </button>
+
+              {!sellerAnalytics ? (
+                <div className="state-view">
+                  <div className="spinner" />
+                  <p className="state-subtitle">Loading analytics...</p>
+                </div>
+              ) : (
+                <>
+                  <div className="metric-grid">
+                    <div className="metric-tile">
+                      <span className="metric-label">Inventory value</span>
+                      <span className="metric-value">${sellerAnalytics.inventory_valuation}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Approaching expiry</span>
+                      <span className="metric-value">${sellerAnalytics.approaching_expiry_value}</span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Losses prevented</span>
+                      <span className="metric-value primary">
+                        ${sellerAnalytics.estimated_losses_prevented}
+                      </span>
+                    </div>
+                    <div className="metric-tile">
+                      <span className="metric-label">Expired stock</span>
+                      <span className="metric-value error">${sellerAnalytics.expired_stock_value}</span>
+                    </div>
+                  </div>
+
+                  {sellerAnalytics.category_inventory.length > 0 && (
+                    <div className="ex-card">
+                      <h3 className="type-title-medium">Inventory by category</h3>
+                      <SimpleBarChart
+                        items={sellerAnalytics.category_inventory.map((c) => ({
+                          label: c.category,
+                          value: Number(c.value) || 0,
+                          display: `$${c.value}`,
+                        }))}
+                      />
+                    </div>
+                  )}
+
+                  {sellerAnalytics.category_inventory.length > 0 && (
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Category</th>
+                            <th>Quantity</th>
+                            <th>Stock value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sellerAnalytics.category_inventory.map((c) => (
+                            <tr key={c.category}>
+                              <td>{c.category}</td>
+                              <td>{c.quantity}</td>
+                              <td>${c.value}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {/* PROFILE & SETTINGS (mirrors ProfileScreen.kt) */}
+          {view === "privacy" && role && (
+            <section className="stack-md" style={{ maxWidth: 680 }}>
+              <div className="ex-card">
+                <div className="profile-card">
+                  <div className="avatar">{(email || "E").slice(0, 1).toUpperCase()}</div>
+                  <div className="stack-xs flex-1">
+                    <h2 className="type-headline-small truncate">{email || "ExpiryX User"}</h2>
+                    <p className="type-label-medium accent-text" style={{ margin: 0, textTransform: "capitalize" }}>
+                      Active profile role: {role}
+                    </p>
+                  </div>
+                </div>
+                <div className="row row-wrap" style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={async () => {
+                      const list = await api.getProfiles().catch(() => []);
+                      setProfiles(list);
+                      setShowProfilePicker(true);
+                    }}
+                  >
+                    Switch profile / Add profile
+                  </button>
+                </div>
               </div>
-              <div className="card">
-                <strong style={{ color: "var(--danger-fg)" }}>Delete account</strong>
-                <p className="subtitle">Permanently removes your account and records. Type DELETE to confirm.</p>
+
+              <div className="ex-card">
+                <h3 className="type-title-medium">Appearance</h3>
+                <div className="chip-row chip-row-wrap">
+                  {(["system", "light", "dark"] as ThemeMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={`filter-chip ${themeMode === mode ? "active" : ""}`}
+                      onClick={() => setThemeMode(mode)}
+                    >
+                      {mode.charAt(0).toUpperCase() + mode.slice(1)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {notifPrefs && (
+                <div className="ex-card">
+                  <h3 className="type-title-medium">Notification preferences</h3>
+                  <div className="stack-sm">
+                    {(
+                      [
+                        ["push_enabled", "Push expiry reminders", "Reminders synced across devices."],
+                        ["daily_digest_enabled", "Daily digest", "Summary of items expiring soon."],
+                        ["deal_updates_enabled", "Saved offer updates", "Price changes and expiration alerts."],
+                      ] as const
+                    ).map(([key, title, desc]) => (
+                      <label key={key} className="pref-row">
+                        <div className="stack-xs">
+                          <span className="type-title-small">{title}</span>
+                          <span className="type-body-small">{desc}</span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          className="pref-checkbox"
+                          checked={Boolean(notifPrefs[key])}
+                          onChange={async (e) => {
+                            const next = { ...notifPrefs, [key]: e.target.checked };
+                            setNotifPrefs(next);
+                            await api.updateNotificationPreferences({ [key]: e.target.checked }).catch(() => undefined);
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="ex-card">
+                <h3 className="type-title-medium">Privacy &amp; Account</h3>
+                <p className="type-body-small">
+                  Active sessions: {sessions.length}. Exact location is never exposed to sellers.
+                </p>
+                <div className="row row-wrap" style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={async () => {
+                      try {
+                        const data = await api.exportMyData();
+                        const blob = new Blob([JSON.stringify(data, null, 2)], {
+                          type: "application/json",
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = "expiryx-data-export.json";
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        flash("Export downloaded.");
+                      } catch (e) {
+                        flash((e as Error).message, true);
+                      }
+                    }}
+                  >
+                    <IconDownload size={16} />
+                    Export data
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={async () => {
+                      try {
+                        const res = await api.revokeAllSessions();
+                        flash(res.message);
+                        loadPrivacy();
+                      } catch (e) {
+                        flash((e as Error).message, true);
+                      }
+                    }}
+                  >
+                    Revoke sessions
+                  </button>
+                </div>
+              </div>
+
+              <div className="ex-card">
+                <h3 className="type-title-medium" style={{ color: "var(--md-error)" }}>
+                  Delete account
+                </h3>
+                <p className="type-body-small">
+                  Permanently removes your account and data. Type DELETE to confirm.
+                </p>
                 <input
-                  className="input"
+                  className="ex-input"
                   placeholder="Type DELETE"
                   value={deleteConfirm}
                   onChange={(e) => setDeleteConfirm(e.target.value)}
                 />
                 <button
-                  className="btn"
+                  type="button"
+                  className="btn-danger btn-full"
                   disabled={deleteConfirm.trim().toUpperCase() !== "DELETE"}
-                  style={{ color: "var(--danger-fg)" }}
                   onClick={async () => {
                     try {
                       await api.deleteMyAccount(deleteConfirm);
@@ -893,140 +2527,270 @@ export default function App() {
                     }
                   }}
                 >
-                  Delete permanently
+                  Delete account permanently
                 </button>
               </div>
-            </div>
-          </section>
-        )}
-      </main>
 
+              <button type="button" className="btn-secondary btn-lg btn-full" onClick={handleLogout}>
+                Sign out
+              </button>
+            </section>
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Fixed M3 Bottom NavigationBar */}
+      <nav className="bottom-nav" aria-label="Bottom navigation">
+        {mobileNavItems.map((item) => {
+          const active = view === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`bottom-nav-item ${active ? "active" : ""}`}
+              onClick={() => setView(item.id)}
+            >
+              <span className="bottom-nav-indicator">{item.icon(active)}</span>
+              <span className="bottom-nav-label">{item.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Deal Detail Sheet / Modal */}
       {selectedDeal && (
         <div className="modal-backdrop" onClick={() => setSelectedDeal(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="sheet-handle" />
             <div className="row-between">
-              <span className="pill">{Math.round(Number(selectedDeal.discount_percentage))}% OFF</span>
-              <button className="btn" onClick={() => setSelectedDeal(null)}>Close</button>
+              <div className="row" style={{ gap: 6 }}>
+                <span className="status-pill status-primary">
+                  {Math.round(Number(selectedDeal.discount_percentage))}% OFF
+                </span>
+                <ExpiryStatusBadge days={selectedDeal.days_until_expiry} status={selectedDeal.status} />
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => setSelectedDeal(null)}
+              >
+                <IconClose size={20} />
+              </button>
             </div>
-            <h2 style={{ margin: 0 }}>{selectedDeal.title}</h2>
-            <div className="subtitle">
-              {selectedDeal.seller_name} · {selectedDeal.seller_address}
+            <img
+              src={resolveProductImage(selectedDeal.title, selectedDeal.category_name, selectedDeal.image_url)}
+              alt={selectedDeal.title}
+              style={{
+                width: "100%",
+                height: 180,
+                objectFit: "cover",
+                borderRadius: "var(--shape-lg)",
+                background: "var(--md-surface-variant)",
+              }}
+            />
+            <div className="stack-xs">
+              <h2 className="type-headline-small">{selectedDeal.title}</h2>
+              <p className="type-body-small">
+                {selectedDeal.seller_name}
+                {selectedDeal.seller_verified ? " · Verified" : ""} · {selectedDeal.seller_address}
+              </p>
             </div>
-            <div className="kv-line"><span>Original price</span><strong>${selectedDeal.original_price}</strong></div>
-            <div className="kv-line"><span>Discounted price</span><strong>${selectedDeal.discounted_price}</strong></div>
-            <div className="kv-line"><span>Available stock</span><strong>{selectedDeal.available_quantity}</strong></div>
-            <div className="kv-line"><span>Expires</span><strong>{selectedDeal.expiry_date} ({selectedDeal.days_until_expiry}d)</strong></div>
-            <div className="kv-line"><span>Valid until</span><strong>{selectedDeal.valid_until.slice(0, 10)}</strong></div>
-            {selectedDeal.description && <p className="subtitle">{selectedDeal.description}</p>}
+            <div className="stack-xs">
+              <div className="detail-row">
+                <span className="detail-row-label">Original price</span>
+                <span className="detail-row-value">${selectedDeal.original_price}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-row-label">Deal price</span>
+                <span className="detail-row-value accent-text">${selectedDeal.discounted_price}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-row-label">Available</span>
+                <span className="detail-row-value">{selectedDeal.available_quantity}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-row-label">Expiry date</span>
+                <span className="detail-row-value">
+                  {selectedDeal.expiry_date} ({formatDaysLabel(selectedDeal.days_until_expiry)})
+                </span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-row-label">Offer valid until</span>
+                <span className="detail-row-value">{selectedDeal.valid_until.slice(0, 10)}</span>
+              </div>
+            </div>
+            {selectedDeal.description && <p className="type-body-medium">{selectedDeal.description}</p>}
             {role !== "seller" && (
-              <>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={Number(selectedDeal.available_quantity)}
-                  value={reserveQty}
-                  onChange={(e) => setReserveQty(e.target.value)}
-                />
-                <button className="btn btn-primary" onClick={handleReserve}>
-                  Reserve for pickup (no payment processing)
+              <div className="stack-sm" style={{ marginTop: 4 }}>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="reserve-qty">
+                    Reservation quantity
+                  </label>
+                  <input
+                    id="reserve-qty"
+                    className="ex-input"
+                    type="number"
+                    min={1}
+                    max={Number(selectedDeal.available_quantity)}
+                    value={reserveQty}
+                    onChange={(e) => setReserveQty(e.target.value)}
+                  />
+                </div>
+                <button type="button" className="btn-primary btn-lg btn-full" onClick={handleReserve}>
+                  Reserve for pickup (no payment yet)
                 </button>
-              </>
+                <button
+                  type="button"
+                  className="btn-secondary btn-lg btn-full"
+                  onClick={() => handleToggleFav(selectedDeal.id)}
+                >
+                  {selectedDeal.is_favorite ? "Remove from favorites" : "Save to favorites"}
+                </button>
+              </div>
             )}
           </div>
         </div>
       )}
 
+      {/* Publish Smart Discount Modal */}
       {publishTarget && (
         <div className="modal-backdrop" onClick={() => setPublishTarget(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ margin: 0 }}>Publish Smart Discount</h2>
-            <p className="subtitle" style={{ margin: 0 }}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="sheet-handle" />
+            <div className="row-between">
+              <h2 className="type-title-large">Publish near-expiry deal</h2>
+              <button type="button" className="icon-btn" aria-label="Close" onClick={() => setPublishTarget(null)}>
+                <IconClose size={20} />
+              </button>
+            </div>
+            <p className="type-body-small">
               {publishTarget.product_name} · Batch {publishTarget.batch_number} · Floor ${publishTarget.minimum_price_floor}
             </p>
-            <label className="subtitle">Discount % (suggested: {publishTarget.suggested_discount_pct}%)</label>
-            <input className="input" value={publishDiscount} onChange={(e) => setPublishDiscount(e.target.value)} />
-            <label className="subtitle">Available quantity</label>
-            <input className="input" value={publishQty} onChange={(e) => setPublishQty(e.target.value)} />
-            <label className="subtitle">Offer validity (days)</label>
-            <input className="input" value={publishDays} onChange={(e) => setPublishDays(e.target.value)} />
-            <div className="row-between">
-              <button className="btn" onClick={() => setPublishTarget(null)}>Cancel</button>
-              <button className="btn btn-primary" onClick={handlePublishRecommendedDeal}>Publish live</button>
+            <div className="field-group">
+              <label className="field-label">Discount % (suggested: {publishTarget.suggested_discount_pct}%)</label>
+              <input className="ex-input" value={publishDiscount} onChange={(e) => setPublishDiscount(e.target.value)} />
+            </div>
+            <div className="field-group">
+              <label className="field-label">Available quantity</label>
+              <input className="ex-input" value={publishQty} onChange={(e) => setPublishQty(e.target.value)} />
+            </div>
+            <div className="field-group">
+              <label className="field-label">Listing validity (days)</label>
+              <input className="ex-input" value={publishDays} onChange={(e) => setPublishDays(e.target.value)} />
+            </div>
+            <div className="row" style={{ gap: 10, marginTop: 4 }}>
+              <button type="button" className="btn-secondary flex-1" onClick={() => setPublishTarget(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn-primary flex-1" onClick={handlePublishRecommendedDeal}>
+                Publish deal
+              </button>
             </div>
           </div>
         </div>
       )}
 
+      {/* Sign In Modal (mirrors Android LoginScreen.kt) */}
       {showAuth && (
         <div className="modal-backdrop" onClick={() => setShowAuth(false)}>
-          <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={handleLogin}>
-            <h2 style={{ margin: 0 }}>Sign in to ExpiryX</h2>
-            <p className="subtitle" style={{ margin: 0 }}>
-              Use the same email/Google account as Android to sync profiles and data.
-            </p>
-            <input
-              className="input"
-              type="email"
-              required
-              placeholder="Email"
-              value={authEmail}
-              onChange={(e) => setAuthEmail(e.target.value)}
-            />
-            <input
-              className="input"
-              type="password"
-              required
-              placeholder="Password"
-              value={authPass}
-              onChange={(e) => setAuthPass(e.target.value)}
-            />
-            <div className="row-between">
-              <button type="button" className="btn" onClick={() => setShowAuth(false)}>Cancel</button>
-              <button type="submit" className="btn btn-primary">Sign in</button>
+          <form className="modal-panel" onClick={(e) => e.stopPropagation()} onSubmit={handleLogin}>
+            <div className="sheet-handle" />
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, textAlign: "center", paddingTop: 4 }}>
+              <div className="brand-mark brand-mark-lg">
+                <IconInventory size={30} />
+              </div>
+              <h2 className="type-headline-medium" style={{ marginTop: 4 }}>
+                ExpiryX
+              </h2>
+              <p className="type-body-small" style={{ maxWidth: 320 }}>
+                Use the same account as the ExpiryX Android app to keep your profiles and data in sync.
+              </p>
             </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor="auth-email">Email</label>
+              <input
+                id="auth-email"
+                className="ex-input"
+                type="email"
+                required
+                placeholder="you@example.com"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor="auth-password">Password</label>
+              <input
+                id="auth-password"
+                className="ex-input"
+                type="password"
+                required
+                placeholder="Password"
+                value={authPass}
+                onChange={(e) => setAuthPass(e.target.value)}
+              />
+            </div>
+            <button type="submit" className="btn-primary btn-lg btn-full">
+              Sign in with email
+            </button>
+            <button type="button" className="btn-text btn-full" onClick={() => setShowAuth(false)}>
+              Cancel
+            </button>
           </form>
         </div>
       )}
 
+      {/* Profile Picker Modal (mirrors Android ProfileSelectorScreen.kt) */}
       {showProfilePicker && (
         <div className="modal-backdrop" onClick={() => setShowProfilePicker(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ margin: 0 }}>Who&apos;s using ExpiryX?</h2>
-            <p className="subtitle" style={{ margin: 0 }}>
-              Switch between profiles linked to your account without signing out.
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="sheet-handle" />
+            <div className="row-between">
+              <h2 className="type-title-large">Who&apos;s using ExpiryX?</h2>
+              <button type="button" className="icon-btn" aria-label="Close" onClick={() => setShowProfilePicker(false)}>
+                <IconClose size={20} />
+              </button>
+            </div>
+            <p className="type-body-small">
+              Choose a profile linked to your account. Each profile keeps its own data and settings.
             </p>
-            {profiles.map((p) => (
-              <div key={p.id} className="card" style={{ padding: 12 }}>
-                <div className="row-between">
-                  <div>
-                    <strong>{p.profile_name}</strong>
-                    <div className="subtitle" style={{ margin: 0 }}>{p.role}</div>
+            <div className="stack-sm">
+              {profiles.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`profile-select-card ${p.is_default ? "selected" : ""}`}
+                  onClick={async () => {
+                    try {
+                      const res = await api.switchProfile(p.id);
+                      saveSession(res.access_token, res.refresh_token, res.user.role, res.user.email);
+                      setRole(res.user.role);
+                      setView(defaultViewForRole(res.user.role));
+                      setShowProfilePicker(false);
+                      flash(`Switched to ${p.profile_name} (${p.role})`);
+                    } catch (e) {
+                      flash((e as Error).message, true);
+                    }
+                  }}
+                >
+                  <div className="avatar">{p.profile_name.slice(0, 1).toUpperCase()}</div>
+                  <div className="stack-xs flex-1">
+                    <span className="type-title-medium">{p.profile_name}</span>
+                    <span className="type-body-small" style={{ textTransform: "capitalize" }}>
+                      {p.role}
+                    </span>
                   </div>
-                  <button
-                    className="btn btn-primary"
-                    onClick={async () => {
-                      try {
-                        const res = await api.switchProfile(p.id);
-                        saveSession(res.access_token, res.refresh_token, res.user.role, res.user.email);
-                        setRole(res.user.role);
-                        setView(res.user.role === "seller" ? "seller-intel" : "deals");
-                        setShowProfilePicker(false);
-                        flash(`Switched to ${p.profile_name} (${p.role})`);
-                      } catch (e) {
-                        flash((e as Error).message, true);
-                      }
-                    }}
-                  >
-                    {p.is_default ? "Active" : "Switch"}
-                  </button>
-                </div>
-              </div>
-            ))}
-            <hr style={{ border: "none", borderTop: "1px solid var(--border)", width: "100%" }} />
-            <strong>Add New Profile</strong>
+                  <span className={`selection-radio ${p.is_default ? "selected" : ""}`}>
+                    {p.is_default && <IconCheck size={14} />}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <hr className="divider" />
+            <h3 className="type-title-small">Add new profile</h3>
             <select
-              className="select"
+              className="ex-select"
               value={newProfileRole}
               onChange={(e) => setNewProfileRole(e.target.value as "consumer" | "seller")}
             >
@@ -1034,7 +2798,7 @@ export default function App() {
               <option value="seller">Seller</option>
             </select>
             <input
-              className="input"
+              className="ex-input"
               placeholder="Profile name"
               value={newProfileName}
               onChange={(e) => setNewProfileName(e.target.value)}
@@ -1042,23 +2806,26 @@ export default function App() {
             {newProfileRole === "seller" && (
               <>
                 <input
-                  className="input"
+                  className="ex-input"
                   placeholder="Business name"
                   value={newBizName}
                   onChange={(e) => setNewBizName(e.target.value)}
                 />
                 <input
-                  className="input"
+                  className="ex-input"
                   placeholder="Business address"
                   value={newBizAddr}
                   onChange={(e) => setNewBizAddr(e.target.value)}
                 />
               </>
             )}
-            <div className="row-between">
-              <button className="btn" onClick={() => setShowProfilePicker(false)}>Close</button>
+            <div className="row" style={{ gap: 10 }}>
+              <button type="button" className="btn-secondary flex-1" onClick={() => setShowProfilePicker(false)}>
+                Close
+              </button>
               <button
-                className="btn btn-primary"
+                type="button"
+                className="btn-primary flex-1"
                 onClick={async () => {
                   try {
                     const res = await api.createProfile({
@@ -1075,7 +2842,7 @@ export default function App() {
                     setNewBizName("");
                     setNewBizAddr("");
                     setShowProfilePicker(false);
-                    setView(res.user.role === "seller" ? "seller-intel" : "deals");
+                    setView(defaultViewForRole(res.user.role));
                     flash("New profile created!");
                   } catch (e) {
                     flash((e as Error).message, true);
@@ -1086,6 +2853,84 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Add Consumer Product Modal */}
+      {showAddProduct && (
+        <div className="modal-backdrop" onClick={() => setShowAddProduct(false)}>
+          <form className="modal-panel" onClick={(e) => e.stopPropagation()} onSubmit={handleAddConsumerProduct}>
+            <div className="sheet-handle" />
+            <div className="row-between">
+              <h2 className="type-title-large">Add product</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => setShowAddProduct(false)}
+              >
+                <IconClose size={20} />
+              </button>
+            </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor="new-prod-name">Product name</label>
+              <input
+                id="new-prod-name"
+                className="ex-input"
+                required
+                placeholder="Organic whole milk"
+                value={newProdName}
+                onChange={(e) => setNewProdName(e.target.value)}
+              />
+            </div>
+            <div className="row" style={{ gap: 12 }}>
+              <div className="field-group flex-1">
+                <label className="field-label" htmlFor="new-prod-expiry">Expiry date</label>
+                <input
+                  id="new-prod-expiry"
+                  className="ex-input"
+                  type="date"
+                  required
+                  value={newProdExpiry}
+                  onChange={(e) => setNewProdExpiry(e.target.value)}
+                />
+              </div>
+              <div className="field-group" style={{ width: 110 }}>
+                <label className="field-label" htmlFor="new-prod-qty">Quantity</label>
+                <input
+                  id="new-prod-qty"
+                  className="ex-input"
+                  type="number"
+                  min={1}
+                  required
+                  value={newProdQty}
+                  onChange={(e) => setNewProdQty(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor="new-prod-storage">Storage location (optional)</label>
+              <input
+                id="new-prod-storage"
+                className="ex-input"
+                placeholder="Fridge, Pantry, Medicine cabinet"
+                value={newProdStorage}
+                onChange={(e) => setNewProdStorage(e.target.value)}
+              />
+            </div>
+            <div className="row" style={{ gap: 10 }}>
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                onClick={() => setShowAddProduct(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary flex-1">
+                Save product
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

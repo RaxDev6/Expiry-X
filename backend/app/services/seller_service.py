@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException, ConflictException, ForbiddenException, NotFoundException
 from app.core.websocket import realtime_hub
-from app.models.catalog import ProductCategory
+from app.models.catalog import Product, ProductCategory
 from app.models.consumer import ConsumerPreference, Favorite
 from app.models.enums import (
     BatchEventType,

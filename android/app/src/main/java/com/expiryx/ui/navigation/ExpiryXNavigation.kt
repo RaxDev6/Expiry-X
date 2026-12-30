@@ -87,6 +87,7 @@ object Routes {
     const val SELLER_ORDERS = "seller/orders"
     const val SELLER_BULK_IMPORT = "seller/bulk_import"
     const val SELLER_ACTIVITY = "seller/activity"
+    const val SELLER_NOTIFICATIONS = "seller/notifications"
 
     // Shared full-screen scanner & confirmation
     const val SCANNER = "scanner/{targetMode}?inventoryId={inventoryId}"
@@ -616,6 +617,9 @@ private fun ExpiryXNavGraph(
         composable(Routes.SELLER_ACTIVITY) {
             SellerActivityScreen(onBack = { navController.popBackStack() })
         }
+        composable(Routes.SELLER_NOTIFICATIONS) {
+            NotificationsScreen()
+        }
         composable(Routes.SELLER_EXPIRY) {
             ExpiryManagementScreen(
                 onCreateDeal = { batchId -> navController.navigate("seller/create_deal/$batchId") }
@@ -636,9 +640,11 @@ private fun ExpiryXNavGraph(
             SellerOrdersScreen(onBack = { navController.popBackStack() })
         }
         composable(Routes.SELLER_PROFILE) {
-            ProfileScreen(
-                onLoggedOut = onLogout,
-                onSwitchProfile = { navController.navigate(Routes.PROFILE_SELECT) }
+            SellerProfileScreen(
+                onOpenActivity = { navController.navigate(Routes.SELLER_ACTIVITY) },
+                onOpenBulkImport = { navController.navigate(Routes.SELLER_BULK_IMPORT) },
+                onOpenNotifications = { navController.navigate(Routes.SELLER_NOTIFICATIONS) },
+                onLoggedOut = onLogout
             )
         }
 

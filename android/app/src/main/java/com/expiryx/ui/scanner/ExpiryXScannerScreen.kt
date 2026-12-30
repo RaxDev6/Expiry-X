@@ -223,9 +223,21 @@ fun ExpiryXScannerScreen(
             expiryDateSource = nextExpiry.expiryDateSource,
             expiryConfidence = nextExpiry.expiryConfidence,
             batchNumber = prev.batchNumber ?: incoming.batchNumber,
+            netQuantity = prev.netQuantity ?: incoming.netQuantity,
+            netQuantityValue = prev.netQuantityValue ?: incoming.netQuantityValue,
+            netQuantityUnit = prev.netQuantityUnit ?: incoming.netQuantityUnit,
+            suggestedCategory = if (incoming.suggestedCategory != null &&
+                (prev.suggestedCategory == null || pickBetter(prev.suggestedCategoryConfidence, incoming.suggestedCategoryConfidence))
+            ) incoming.suggestedCategory else prev.suggestedCategory,
+            suggestedCategoryConfidence = if (incoming.suggestedCategory != null &&
+                (prev.suggestedCategory == null || pickBetter(prev.suggestedCategoryConfidence, incoming.suggestedCategoryConfidence))
+            ) incoming.suggestedCategoryConfidence else prev.suggestedCategoryConfidence,
+            bestBeforeDate = prev.bestBeforeDate ?: incoming.bestBeforeDate,
             isExpiryComputedFromShelfLife = nextExpiry.isExpiryComputedFromShelfLife,
             dateConflictWarning = nextExpiry.dateConflictWarning ?: incoming.dateConflictWarning,
             isAlreadyExpired = nextExpiry.isAlreadyExpired,
+            hasAmbiguousDates = nextExpiry.hasAmbiguousDates || incoming.hasAmbiguousDates,
+            overallConfidenceScore = maxOf(prev.overallConfidenceScore, incoming.overallConfidenceScore),
             needsExpiryLabelConfirmation = nextExpiry.needsExpiryLabelConfirmation,
             unlabeledDateCandidates = (prev.unlabeledDateCandidates + incoming.unlabeledDateCandidates)
                 .distinctBy { it.date },
@@ -787,6 +799,12 @@ private fun buildDetectedChips(
     }
     label?.batchNumber?.let {
         chips.add(DetectedChip("Batch: $it", Color(0xFF334155)))
+    }
+    label?.netQuantity?.let {
+        chips.add(DetectedChip("Qty: $it", Color(0xFF0F766E)))
+    }
+    label?.suggestedCategory?.let {
+        chips.add(DetectedChip(it, Color(0xFF475569)))
     }
     return chips
 }

@@ -7,7 +7,8 @@ import math
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import AppException, NotFoundException
+from app.core.exceptions import AppException, ConflictException, NotFoundException
+from app.core.realtime import enqueue_sync_event
 from app.core.websocket import realtime_hub
 from app.models.catalog import Product, ProductCategory
 from app.models.consumer import ConsumerProduct

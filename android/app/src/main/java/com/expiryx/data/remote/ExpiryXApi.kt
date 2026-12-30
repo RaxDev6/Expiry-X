@@ -66,11 +66,30 @@ interface ExpiryXApi {
     @POST("auth/reset-password")
     suspend fun resetPassword(@Body body: ResetPasswordRequest): MessageResponse
 
-    // Catalog
+    // Catalog & Recognition
     @GET("products/categories")
     suspend fun getCategories(): List<CategoryDto>
 
+    @Multipart
+    @POST("recognition/ocr")
+    suspend fun recognizeProductImage(
+        @Part file: MultipartBody.Part,
+        @Query("reference_date") referenceDate: String? = null
+    ): RecognitionResultDto
+
+    @POST("recognition/parse-text")
+    suspend fun parseRecognizedText(@Body body: TextRecognitionRequest): RecognitionResultDto
+
+    @POST("recognition/barcode-lookup")
+    suspend fun recognitionBarcodeLookup(@Body body: RecognitionBarcodeRequest): RecognitionBarcodeLookupDto
+
     // Consumer
+    @GET("consumer/profile")
+    suspend fun getConsumerProfile(): ConsumerProfileSelfDto
+
+    @PUT("consumer/profile")
+    suspend fun updateConsumerProfile(@Body body: ConsumerProfileSelfUpdateRequest): ConsumerProfileSelfDto
+
     @GET("consumer/dashboard")
     suspend fun getConsumerDashboard(): ConsumerDashboardDto
 
@@ -121,6 +140,9 @@ interface ExpiryXApi {
 
     @POST("consumer/favorites/{dealId}")
     suspend fun toggleFavorite(@Path("dealId") dealId: String): FavoriteToggleDto
+
+    @DELETE("consumer/favorites/{dealId}")
+    suspend fun removeFavorite(@Path("dealId") dealId: String): FavoriteToggleDto
 
     // Deals & Discovery
     @GET("deals")
@@ -195,6 +217,9 @@ interface ExpiryXApi {
     @GET("orders/seller")
     suspend fun getSellerOrders(): List<OrderDto>
 
+    @GET("orders/{id}")
+    suspend fun getOrderDetail(@Path("id") id: String): OrderDto
+
     @PUT("orders/{id}/status")
     suspend fun updateOrderStatus(
         @Path("id") id: String,
@@ -202,6 +227,12 @@ interface ExpiryXApi {
     ): OrderDto
 
     // Seller
+    @GET("seller/profile")
+    suspend fun getSellerProfile(): SellerProfileSelfDto
+
+    @PUT("seller/profile")
+    suspend fun updateSellerProfile(@Body body: SellerProfileSelfUpdateRequest): SellerProfileSelfDto
+
     @GET("seller/dashboard")
     suspend fun getSellerDashboard(): SellerDashboardDto
 
@@ -251,8 +282,20 @@ interface ExpiryXApi {
         @Query("category") category: String = "stores"
     ): UploadResponseDto
 
+    @GET("seller/batches")
+    suspend fun getSellerBatches(
+        @Query("inventory_id") inventoryId: String? = null,
+        @Query("status_filter") statusFilter: String? = null
+    ): List<InventoryBatchDto>
+
     @POST("seller/batches")
     suspend fun createBatch(@Body body: BatchCreateRequest): InventoryBatchDto
+
+    @PUT("seller/batches/{id}")
+    suspend fun updateBatch(
+        @Path("id") id: String,
+        @Body body: BatchUpdateRequest
+    ): InventoryBatchDto
 
     @POST("seller/batches/{id}/action")
     suspend fun applyBatchAction(
@@ -314,6 +357,9 @@ interface ExpiryXApi {
 
     @PUT("notifications/preferences")
     suspend fun updateNotificationPreferences(@Body body: NotificationPreferenceDto): NotificationPreferenceDto
+
+    @PUT("auth/fcm-token")
+    suspend fun registerFcmToken(@Body body: Map<String, String>): MessageResponse
 
     // Admin
     @GET("admin/stats")

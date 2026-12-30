@@ -9,6 +9,7 @@ import com.expiryx.data.remote.dto.BatchCreateRequest
 import com.expiryx.data.remote.dto.ConsumerProductRequest
 import com.expiryx.data.remote.dto.InventoryCreateRequest
 import com.expiryx.data.repository.ConsumerRepository
+import com.expiryx.data.repository.RecognitionRepository
 import com.expiryx.data.repository.SellerRepository
 import com.expiryx.scanner.DuplicateWarning
 import com.expiryx.scanner.ExtractionConfidence
@@ -90,7 +91,8 @@ data class ScanConfirmationUiState(
 class ScanConfirmationViewModel @Inject constructor(
     private val scanSessionStore: ScanSessionStore,
     private val consumerRepository: ConsumerRepository,
-    private val sellerRepository: SellerRepository
+    private val sellerRepository: SellerRepository,
+    private val recognitionRepository: RecognitionRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScanConfirmationUiState())
@@ -123,15 +125,17 @@ class ScanConfirmationViewModel @Inject constructor(
             addAsBatchToExisting = (mode == ScanTargetMode.SELLER_BATCH && !invId.isNullOrBlank()),
             name = label?.productName ?: "",
             brand = label?.brand ?: "",
+            categoryName = label?.suggestedCategory ?: "Food",
             expiryDate = expDate,
             manufacturingDate = mfgDate,
             purchaseDate = if (mode == ScanTargetMode.CONSUMER) DateUtils.todayIso() else "",
             quantity = "1",
-            unit = "unit",
+            unit = label?.netQuantityUnit ?: "unit",
             mrp = label?.mrp ?: "",
             sellingPrice = label?.mrp ?: "",
             batchNumber = batchNum,
             barcode = barcode,
+            notes = label?.netQuantity?.let { "Net Qty: $it" } ?: "",
             nameConfidence = label?.productNameConfidence ?: ExtractionConfidence.NONE,
             brandConfidence = label?.brandConfidence ?: ExtractionConfidence.NONE,
             mrpConfidence = label?.mrpConfidence ?: ExtractionConfidence.NONE,
@@ -161,6 +165,87 @@ class ScanConfirmationViewModel @Inject constructor(
     private fun performBarcodeLookup(barcode: String, mode: ScanTargetMode, explicitInventoryId: String?) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLookupLoading = true)
+            val expArg = _uiState.value.expiryDate.trim().takeIf { Validators.isValidDateIso(it) }
+            val modeArg = if (mode == ScanTargetMode.CONSUMER) "consumer" else "seller"
+
+            // Prefer Phase 6 unified recognition lookup (internal catalog + history + Open Food Facts)
+            when (val recRes = recognitionRepository.lookupBarcode(
+                barcode = barcode,
+                mode = modeArg,
+                expiryDate = if (mode == ScanTargetMode.CONSUMER) expArg else null,
+                allowExternalLookup = true
+            )) {
+                is NetworkResult.Success -> {
+                    val data = recRes.data
+                    val cur = _uiState.value
+                    val extraWarnings = if (data.warnings.isNotEmpty()) {
+                        (cur.extractionWarnings + data.warnings).distinct()
+                    } else cur.extractionWarnings
+
+                    if (mode != ScanTargetMode.CONSUMER && data.source == "seller_inventory" && data.existingRecordId != null) {
+                        val matchId = explicitInventoryId ?: data.existingRecordId
+                        _uiState.value = cur.copy(
+                            isLookupLoading = false,
+                            lookupStatusLabel = "Matched existing inventory item",
+                            existingInventoryId = matchId,
+                            existingInventoryName = data.existingRecordName ?: data.name,
+                            existingBatches = data.existingBatches,
+                            addAsBatchToExisting = true,
+                            name = if (!cur.nameEditedByUser && !data.name.isNullOrBlank()) data.name else cur.name,
+                            brand = if (!cur.brandEditedByUser && !data.brand.isNullOrBlank()) data.brand else cur.brand,
+                            categoryName = data.categoryName ?: cur.categoryName,
+                            unit = data.defaultUnit ?: cur.unit,
+                            extractionWarnings = extraWarnings,
+                            duplicateWarning = DuplicateWarning(
+                                isHardConflict = false,
+                                existingId = matchId,
+                                existingName = data.existingRecordName ?: data.name,
+                                existingBatches = data.existingBatches,
+                                message = "This barcode already exists in your inventory (${data.existingBatchCount} batch(es)). New stock will be added as a separate batch.",
+                                source = "seller_inventory"
+                            )
+                        )
+                        return@launch
+                    } else if (data.found) {
+                        val sourceLabel = when (data.source) {
+                            "user_history" -> "Matched from your history"
+                            "open_food_facts" -> "Matched via Open Food Facts"
+                            "internal_catalog" -> "Matched in catalog"
+                            else -> "Product matched"
+                        }
+                        _uiState.value = cur.copy(
+                            isLookupLoading = false,
+                            lookupStatusLabel = sourceLabel,
+                            name = if (!cur.nameEditedByUser && !data.name.isNullOrBlank()) data.name else cur.name,
+                            brand = if (!cur.brandEditedByUser && !data.brand.isNullOrBlank()) data.brand else cur.brand,
+                            nameConfidence = if (!cur.nameEditedByUser && !data.name.isNullOrBlank()) {
+                                if (data.source == "open_food_facts") ExtractionConfidence.MEDIUM else ExtractionConfidence.HIGH
+                            } else cur.nameConfidence,
+                            brandConfidence = if (!cur.brandEditedByUser && !data.brand.isNullOrBlank()) {
+                                if (data.source == "open_food_facts") ExtractionConfidence.MEDIUM else ExtractionConfidence.HIGH
+                            } else cur.brandConfidence,
+                            categoryName = data.categoryName ?: cur.categoryName,
+                            unit = data.defaultUnit ?: cur.unit,
+                            notes = if (cur.notes.isBlank() && !data.netQuantity.isNullOrBlank()) "Net Qty: ${data.netQuantity}" else cur.notes,
+                            extractionWarnings = extraWarnings
+                        )
+                        if (mode == ScanTargetMode.CONSUMER) scheduleDuplicateCheck()
+                        return@launch
+                    } else {
+                        _uiState.value = cur.copy(
+                            isLookupLoading = false,
+                            lookupStatusLabel = "New barcode — enter details manually & save",
+                            extractionWarnings = extraWarnings
+                        )
+                        if (mode == ScanTargetMode.CONSUMER) scheduleDuplicateCheck()
+                        return@launch
+                    }
+                }
+                is NetworkResult.Error -> {
+                    // Graceful offline fallback to legacy local Room cache below
+                }
+            }
+
             if (mode == ScanTargetMode.CONSUMER) {
                 when (val res = consumerRepository.lookupBarcode(barcode)) {
                     is NetworkResult.Success -> {

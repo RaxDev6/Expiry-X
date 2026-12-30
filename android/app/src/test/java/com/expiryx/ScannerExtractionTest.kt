@@ -166,4 +166,33 @@ class ScannerExtractionTest {
         val qr = BarcodeValidator.parseBarcode("EXPIRYX-QR-1", BarcodeValidator.FORMAT_QR_CODE)
         assertTrue(guard.shouldAcceptBarcode(qr, nowMillis = 3_600L))
     }
+
+    @Test
+    fun labelExtractor_extractsNetQuantityCategoryAndConfidenceScore() {
+        val lines = listOf(
+            OcrLine("AMUL", top = 10f, bottom = 56f, left = 20f, right = 140f),
+            OcrLine("Taaza Toned Milk", top = 62f, bottom = 112f, left = 20f, right = 340f),
+            OcrLine("Net Qty: 1 L", top = 120f, bottom = 142f),
+            OcrLine("EXP: 18/12/2026", top = 150f, bottom = 174f)
+        )
+        val extracted = LabelTextExtractor.extract(lines, today = LocalDate.of(2026, 6, 15))
+        assertEquals("1 L", extracted.netQuantity)
+        assertEquals("L", extracted.netQuantityUnit)
+        assertEquals("Beverages", extracted.suggestedCategory)
+        assertTrue(extracted.overallConfidenceScore > 0.65f)
+    }
+
+    @Test
+    fun labelExtractor_flagsAmbiguousDatesAndBestBefore() {
+        val lines = listOf(
+            OcrLine("Parle-G Biscuits"),
+            OcrLine("Net Wt 250 g"),
+            OcrLine("BEST BEFORE 04/08/2027")
+        )
+        val extracted = LabelTextExtractor.extract(lines, today = LocalDate.of(2026, 6, 15))
+        assertEquals("250 g", extracted.netQuantity)
+        assertEquals("Food", extracted.suggestedCategory)
+        assertEquals(LocalDate.of(2027, 8, 4), extracted.bestBeforeDate)
+        assertEquals(ExtractionConfidence.MEDIUM, extracted.expiryConfidence)
+    }
 }

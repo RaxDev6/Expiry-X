@@ -119,8 +119,23 @@ class SellerRepository @Inject constructor(
     suspend fun getOrders(): NetworkResult<List<OrderDto>> =
         safeApiCall { api.getSellerOrders() }
 
+    suspend fun getOrderDetail(orderId: String): NetworkResult<OrderDto> =
+        safeApiCall { api.getOrderDetail(orderId) }
+
     suspend fun updateOrderStatus(orderId: String, status: String): NetworkResult<OrderDto> =
         safeApiCall { api.updateOrderStatus(orderId, OrderStatusUpdateRequest(status)) }
+
+    suspend fun getBatches(inventoryId: String? = null, statusFilter: String? = null): NetworkResult<List<InventoryBatchDto>> =
+        safeApiCall { api.getSellerBatches(inventoryId = inventoryId, statusFilter = statusFilter) }
+
+    suspend fun updateBatch(batchId: String, req: BatchUpdateRequest): NetworkResult<InventoryBatchDto> =
+        safeApiCall { api.updateBatch(batchId, req) }
+
+    suspend fun getSellerProfile(): NetworkResult<SellerProfileSelfDto> =
+        safeApiCall { api.getSellerProfile() }
+
+    suspend fun updateSellerProfile(req: SellerProfileSelfUpdateRequest): NetworkResult<SellerProfileSelfDto> =
+        safeApiCall { api.updateSellerProfile(req) }
 
     suspend fun getAnalytics(startDate: String? = null, endDate: String? = null): NetworkResult<SellerAnalyticsDto> =
         safeApiCall { api.getSellerAnalytics(startDate, endDate) }

@@ -71,6 +71,9 @@ class DealRepository @Inject constructor(
     suspend fun toggleFavorite(dealId: String): NetworkResult<FavoriteToggleDto> =
         safeApiCall { api.toggleFavorite(dealId) }
 
+    suspend fun removeFavorite(dealId: String): NetworkResult<FavoriteToggleDto> =
+        safeApiCall { api.removeFavorite(dealId) }
+
     suspend fun getFavorites(): NetworkResult<List<DealDto>> =
         safeApiCall { api.getFavorites() }
 
@@ -79,6 +82,12 @@ class DealRepository @Inject constructor(
 
     suspend fun getConsumerOrders(): NetworkResult<List<OrderDto>> =
         safeApiCall { api.getConsumerOrders() }
+
+    suspend fun getOrderDetail(orderId: String): NetworkResult<OrderDto> =
+        safeApiCall { api.getOrderDetail(orderId) }
+
+    suspend fun getRecentlyViewed(lat: Double? = null, lon: Double? = null): NetworkResult<List<DealDto>> =
+        safeApiCall { api.getRecentlyViewed(lat, lon) }
 
     suspend fun reportDeal(dealId: String, reason: String, details: String?): NetworkResult<MessageResponse> =
         safeApiCall { api.reportDeal(ReportDealRequest(dealId, reason, details)) }

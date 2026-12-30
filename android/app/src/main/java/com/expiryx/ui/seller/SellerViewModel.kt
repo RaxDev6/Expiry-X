@@ -104,39 +104,57 @@ class SellerViewModel @Inject constructor(
     }
 
     fun createInventory(req: InventoryCreateRequest) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, actionCompleted = false)
             when (val res = sellerRepository.createInventory(req)) {
-                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    selectedInventory = res.data,
-                    actionCompleted = true
-                )
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        selectedInventory = res.data,
+                        actionCompleted = true
+                    )
+                    loadDashboard()
+                    loadInventory()
+                }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
             }
         }
     }
 
     fun updateInventory(id: String, req: InventoryUpdateRequest) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, actionCompleted = false)
             when (val res = sellerRepository.updateInventory(id, req)) {
-                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    selectedInventory = res.data,
-                    actionCompleted = true,
-                    message = "Inventory updated"
-                )
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        selectedInventory = res.data,
+                        actionCompleted = true,
+                        message = "Inventory updated"
+                    )
+                    loadDashboard()
+                }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
             }
         }
     }
 
     fun deleteInventory(id: String, onDeleted: () -> Unit) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             when (val res = sellerRepository.deleteInventory(id)) {
-                is NetworkResult.Success -> onDeleted()
-                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        inventory = _uiState.value.inventory.filterNot { it.id == id }
+                    )
+                    loadDashboard()
+                    onDeleted()
+                }
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
             }
         }
     }
@@ -180,12 +198,30 @@ class SellerViewModel @Inject constructor(
     }
 
     fun createBatch(req: BatchCreateRequest) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, actionCompleted = false)
             when (val res = sellerRepository.createBatch(req)) {
                 is NetworkResult.Success -> {
                     _uiState.value = _uiState.value.copy(isLoading = false, actionCompleted = true, message = "Batch added")
                     loadInventoryDetail(req.inventoryId)
+                    loadDashboard()
+                    loadExpiryBuckets()
+                }
+                is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
+            }
+        }
+    }
+
+    fun updateBatch(batchId: String, req: BatchUpdateRequest, inventoryId: String? = null) {
+        if (_uiState.value.isLoading) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val res = sellerRepository.updateBatch(batchId, req)) {
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(isLoading = false, message = "Batch updated")
+                    if (inventoryId != null) loadInventoryDetail(inventoryId) else loadExpiryBuckets()
+                    loadDashboard()
                 }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
             }
@@ -225,14 +261,19 @@ class SellerViewModel @Inject constructor(
     }
 
     fun createDeal(req: DealCreateRequest) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, actionCompleted = false)
             when (val res = sellerRepository.createDeal(req)) {
-                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    actionCompleted = true,
-                    message = "Deal published"
-                )
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        actionCompleted = true,
+                        message = "Deal published"
+                    )
+                    loadDeals()
+                    loadDashboard()
+                }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(isLoading = false, error = res.message)
             }
         }
@@ -282,7 +323,10 @@ class SellerViewModel @Inject constructor(
     fun updateOrderStatus(orderId: String, status: String) {
         viewModelScope.launch {
             when (val res = sellerRepository.updateOrderStatus(orderId, status)) {
-                is NetworkResult.Success -> loadOrders()
+                is NetworkResult.Success -> {
+                    loadOrders()
+                    loadDashboard()
+                }
                 is NetworkResult.Error -> _uiState.value = _uiState.value.copy(error = res.message)
             }
         }

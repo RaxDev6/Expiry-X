@@ -14,21 +14,24 @@ import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
 
+private fun isPublicAuthEndpoint(path: String): Boolean =
+    path.endsWith("/auth/login") ||
+        path.endsWith("/auth/register") ||
+        path.endsWith("/auth/refresh") ||
+        path.endsWith("/auth/google") ||
+        path.endsWith("/auth/firebase") ||
+        path.endsWith("/auth/forgot-password") ||
+        path.endsWith("/auth/reset-password") ||
+        path.endsWith("/auth/verify-email") ||
+        path.endsWith("/auth/resend-otp")
+
 @Singleton
 class AuthInterceptor @Inject constructor(
     private val sessionManager: SessionManager
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
-        val path = original.url.encodedPath
-        val isPublicAuth = path.endsWith("/auth/login") ||
-            path.endsWith("/auth/register") ||
-            path.endsWith("/auth/refresh") ||
-            path.endsWith("/auth/google") ||
-            path.endsWith("/auth/forgot-password") ||
-            path.endsWith("/auth/reset-password") ||
-            path.endsWith("/auth/verify-email")
-        if (isPublicAuth) {
+        if (isPublicAuthEndpoint(original.url.encodedPath)) {
             return chain.proceed(original)
         }
         val token = runBlocking { sessionManager.getAccessToken() }
@@ -53,11 +56,17 @@ class TokenAuthenticator @Inject constructor(
 
     override fun authenticate(route: Route?, response: Response): Request? {
         if (responseCount(response) >= 2) return null
-        val path = response.request.url.encodedPath
-        if (path.endsWith("/auth/login") || path.endsWith("/auth/refresh")) return null
+        if (isPublicAuthEndpoint(response.request.url.encodedPath)) return null
 
         return runBlocking {
             mutex.withLock {
+                val failedAuth = response.request.header("Authorization")
+                val latestToken = sessionManager.getAccessToken()
+                if (!latestToken.isNullOrBlank() && failedAuth != "Bearer $latestToken") {
+                    return@withLock response.request.newBuilder()
+                        .header("Authorization", "Bearer $latestToken")
+                        .build()
+                }
                 val refreshToken = sessionManager.getRefreshToken() ?: run {
                     sessionManager.clearSession()
                     return@withLock null

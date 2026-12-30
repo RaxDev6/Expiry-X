@@ -90,4 +90,10 @@ class ConsumerRepository @Inject constructor(
 
     suspend fun getAnalytics(startDate: String? = null, endDate: String? = null): NetworkResult<ConsumerAnalyticsDto> =
         safeApiCall { api.getConsumerAnalytics(startDate, endDate) }
+
+    suspend fun getProfile(): NetworkResult<ConsumerProfileSelfDto> =
+        safeApiCall { api.getConsumerProfile() }
+
+    suspend fun updateProfile(req: ConsumerProfileSelfUpdateRequest): NetworkResult<ConsumerProfileSelfDto> =
+        safeApiCall { api.updateConsumerProfile(req) }
 }

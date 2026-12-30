@@ -65,7 +65,8 @@ object NetworkModule {
             .authenticator(tokenAuthenticator)
             .addInterceptor(logging)
             .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
             .build()
 
     @Provides

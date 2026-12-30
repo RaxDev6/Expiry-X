@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { IconError } from "./Icons";
 
 interface Props {
   children: ReactNode;
@@ -23,16 +24,21 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="container" style={{ maxWidth: 540, paddingTop: 64 }}>
-          <div className="empty-state">
-            <h3>Something went wrong</h3>
-            <p>{this.state.message}</p>
-            <button
-              className="btn btn-primary"
-              onClick={() => window.location.reload()}
-            >
-              Reload page
-            </button>
+        <div className="app-content" style={{ maxWidth: 480, paddingTop: 64 }}>
+          <div className="state-view">
+            <div className="state-icon error">
+              <IconError size={40} />
+            </div>
+            <h3 className="type-title-medium">Something went wrong</h3>
+            <p className="state-subtitle">{this.state.message}</p>
+            <div style={{ marginTop: 12 }}>
+              <button
+                className="btn-secondary"
+                onClick={() => window.location.reload()}
+              >
+                Retry
+              </button>
+            </div>
           </div>
         </div>
       );
