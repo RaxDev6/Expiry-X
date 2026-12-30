@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.permissions import get_current_user
 from app.core.rate_limit import rate_limit_auth
+from app.core.realtime import realtime_manager
 from app.models.user import User
 from app.schemas.auth import (
     AuthTokenResponse,
@@ -109,7 +110,9 @@ def update_profile(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> UserResponse:
-    return auth_service.update_profile(db, user, payload)
+    res = auth_service.update_profile(db, user, payload)
+    realtime_manager.notify_user(user.id, "profile_changed", user.id)
+    return res
 
 
 @router.post("/verify-email", response_model=UserResponse, dependencies=[Depends(rate_limit_auth)])

@@ -34,6 +34,7 @@ fun ConsumerHomeScreen(
     onScanBarcode: () -> Unit,
     onOpenProduct: (String) -> Unit,
     onOpenAnalytics: () -> Unit,
+    onOpenCalendar: () -> Unit,
     viewModel: ConsumerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -49,6 +50,9 @@ fun ConsumerHomeScreen(
                     )
                 },
                 actions = {
+                    IconButton(onClick = onOpenCalendar) {
+                        Icon(Icons.Outlined.CalendarMonth, contentDescription = "Expiry calendar")
+                    }
                     IconButton(onClick = onOpenAnalytics) {
                         Icon(Icons.Outlined.Analytics, contentDescription = "Analytics")
                     }

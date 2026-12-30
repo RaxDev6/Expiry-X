@@ -65,6 +65,7 @@ object Routes {
     const val CONSUMER_PRODUCT_DETAIL = "consumer/product/{id}"
     const val CONSUMER_BARCODE_SCAN = "consumer/barcode_scan"
     const val CONSUMER_ANALYTICS = "consumer/analytics"
+    const val CONSUMER_CALENDAR = "consumer/calendar"
     const val CONSUMER_DEAL_DETAIL = "consumer/deal/{id}"
     const val CONSUMER_FAVORITES = "consumer/favorites"
     const val CONSUMER_ORDERS = "consumer/orders"
@@ -367,7 +368,8 @@ private fun ExpiryXNavGraph(
                 onAddProduct = { navController.navigate("consumer/product_form") },
                 onScanBarcode = { navController.navigate(Routes.CONSUMER_BARCODE_SCAN) },
                 onOpenProduct = { id -> navController.navigate("consumer/product/$id") },
-                onOpenAnalytics = { navController.navigate(Routes.CONSUMER_ANALYTICS) }
+                onOpenAnalytics = { navController.navigate(Routes.CONSUMER_ANALYTICS) },
+                onOpenCalendar = { navController.navigate(Routes.CONSUMER_CALENDAR) }
             )
         }
         composable(Routes.CONSUMER_PRODUCTS) {
@@ -527,6 +529,12 @@ private fun ExpiryXNavGraph(
         }
         composable(Routes.CONSUMER_ANALYTICS) {
             ConsumerAnalyticsScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.CONSUMER_CALENDAR) {
+            ExpiryCalendarScreen(
+                onBack = { navController.popBackStack() },
+                onOpenProduct = { id -> navController.navigate("consumer/product/$id") }
+            )
         }
         composable(Routes.CONSUMER_DISCOVER) {
             DiscoverDealsScreen(
